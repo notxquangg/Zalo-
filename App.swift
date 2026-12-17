@@ -27,6 +27,7 @@ extension View {
 }
 
 func stamp(_ d: Date) -> String {
+    if d.timeIntervalSince1970 <= 0 { return "" }
     let c = Calendar.current
     if c.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
     if c.isDateInYesterday(d) { return "Yesterday" }
