@@ -1,0 +1,23 @@
+name: ZaloGlass
+options:
+  bundleIdPrefix: com.example
+targets:
+  ZaloGlass:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: .
+        includes: ["*.swift"]
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Zalo Glass
+        UILaunchScreen: {}
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.zaloglass
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
