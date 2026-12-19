@@ -1,0 +1,17 @@
+# Move this file to .github/workflows/ipa.yml (GitHub: edit the file, type the full path in the name box)
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-26   # needs the Xcode 26 SDK for Liquid Glass
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen && xcodegen
+      - run: |
+          xcodebuild -project ZaloGlass.xcodeproj -scheme ZaloGlass -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/ZaloGlass.app Payload/
+          zip -qry ZaloGlass.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: ZaloGlass-ipa, path: ZaloGlass.ipa }
