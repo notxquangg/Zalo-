@@ -5,15 +5,46 @@ import ImageIO
 // app (see Core.swift), so there is nothing to host. A remote `zalom3ui-server` can still be used by
 // setting a server URL. Login is the same as chat.zalo.me: a QR code you scan with the Zalo app.
 
-struct Chat: Identifiable, Hashable { let id: String; var kind = "user"; var name: String; var last: String; var t: Date }
-struct Msg: Identifiable { let id: String; let out: Bool; let text: String; let type: String; let url: URL?; let t: Date }
+struct Chat: Identifiable, Hashable {
+    let id: String
+    var kind = "user"
+    var name: String
+    var last: String
+    var t: Date
+    var avatar: URL? = nil
+    var unread = 0
+    var pinned = false
+    var muted = false
+    var lastID = ""
+    var lastOut = false
+    var lastFrom = ""
+    var isGroup: Bool { kind == "group" }
+}
+
+struct Msg: Identifiable {
+    let id: String
+    let out: Bool
+    let text: String
+    let type: String
+    let url: URL?
+    let t: Date
+    var from = ""
+    var fromID = ""
+    var duration = 0          // voice length, ms
+    var pending = false       // shown instantly, not yet confirmed by Zalo
+}
+
+struct Person: Identifiable, Hashable { let id: String; var name: String; var avatar: URL? }
+struct FriendRequest: Identifiable, Hashable { let id: String; var name: String; var note: String; var avatar: URL? }
 struct StickerItem: Identifiable, Hashable, Codable { let id: Int; let url: String }
+struct SyncStatus: Equatable { var state = "idle"; var progress = 0; var detail = ""; var error: String? }
 struct Fail: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
 
 struct Session: Equatable {
     var state = "unknown"          // logged_out · awaiting_qr_scan · logging_in · ready · disconnected · paused · unreachable
     var qr: String?                // data URL of the QR image while awaiting_qr_scan
     var name: String?
+    var avatar: String?
     var error: String?
     var resuming = false
     var reason: String?
@@ -22,10 +53,16 @@ struct Session: Equatable {
 @MainActor final class Store: ObservableObject {
     @Published var chats: [Chat] = []
     @Published var msgs: [Msg] = []
+    @Published var friends: [Person] = []
+    @Published var requests: [FriendRequest] = []
     @Published var session = Session()
+    @Published var sync = SyncStatus()
+    @Published var sending = 0
     @Published var error: String?
     var current: Chat?
     private var kinds: [String: String] = [:]
+    private var seen: [String: String] = [:]   // thread id → last message id already notified
+    private var primed = false
 
     /// True only when a remote server URL is set; otherwise the core runs inside the app.
     var remote: Bool { !(UserDefaults.standard.string(forKey: "base") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
@@ -36,6 +73,9 @@ struct Session: Equatable {
         case "logging_in": return !session.resuming
         default: return true
         }
+    }
+    var syncActive: Bool {
+        !["idle", "done", "complete", "completed", "error", "failed", "cancelled", "canceled"].contains(sync.state.lowercased())
     }
 
     // MARK: Requests
@@ -83,13 +123,14 @@ struct Session: Equatable {
     private func json(_ o: Any) -> Data? { try? JSONSerialization.data(withJSONObject: o) }
     private func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? s }
     private func thread(_ id: String) -> String { "/api/threads/\(kinds[id] ?? "user")/\(enc(id))" }
+    private func fail(_ e: Error) { error = e.localizedDescription }
 
     // MARK: Login (QR, like Zalo Web)
 
     private func apply(_ j: [String: Any]) {
         session = Session(state: j["state"] as? String ?? "unknown", qr: j["qrImage"] as? String, name: j["ownName"] as? String,
-                          error: j["error"] as? String, resuming: j["resuming"] as? Bool ?? false,
-                          reason: j["loggedOutReason"] as? String)
+                          avatar: j["ownAvatar"] as? String, error: j["error"] as? String,
+                          resuming: j["resuming"] as? Bool ?? false, reason: j["loggedOutReason"] as? String)
     }
 
     func refreshStatus() async {
@@ -104,8 +145,7 @@ struct Session: Equatable {
 
     /// Starts a QR login and follows it until Zalo confirms (about five minutes at most).
     func startLogin() async {
-        do { apply(try await call("/api/login", method: "POST") as? [String: Any] ?? [:]) }
-        catch { self.error = error.localizedDescription; return }
+        do { apply(try await call("/api/login", method: "POST") as? [String: Any] ?? [:]) } catch { fail(error); return }
         for i in 0..<150 {
             try? await Task.sleep(for: .seconds(2))
             await refreshStatus()
@@ -115,8 +155,8 @@ struct Session: Equatable {
     }
 
     func logout() async {
-        do { try await call("/api/logout", method: "POST") } catch { self.error = error.localizedDescription }
-        chats = []; msgs = []; current = nil
+        do { try await call("/api/logout", method: "POST") } catch { fail(error) }
+        chats = []; msgs = []; friends = []; requests = []; current = nil; primed = false; seen = [:]
         await refreshStatus()
     }
 
@@ -129,33 +169,64 @@ struct Session: Equatable {
         let ts = (m["ts"] as? Double) ?? 0
         var text = m["text"] as? String ?? ""
         if text.isEmpty { text = (a?["title"] as? String) ?? "" }
-        let showsImage = ["photo", "sticker", "gif"].contains(kind ?? "") && url != nil
-        if text.isEmpty && !showsImage { text = "[\(kind ?? "message")]" }
+        let visual = ["photo", "sticker", "gif"].contains(kind ?? "") && url != nil
+        if text.isEmpty && !visual && kind != "voice" { text = "[\(kind ?? "message")]" }
+        if kind == "voice" { text = "Voice message" }
         return Msg(id: m["id"] as? String ?? UUID().uuidString, out: m["isSelf"] as? Bool ?? false, text: text,
-                   type: kind ?? "text", url: url, t: Date(timeIntervalSince1970: ts / 1000))
+                   type: kind ?? "text", url: url, t: Date(timeIntervalSince1970: ts / 1000),
+                   from: m["fromName"] as? String ?? "", fromID: m["fromId"] as? String ?? "",
+                   duration: Int((a?["duration"] as? Double) ?? 0))
     }
 
     func loadChats() async {
         do {
             let rows = try await call("/api/threads") as? [[String: Any]] ?? []
-            chats = rows.compactMap { r in
+            var list: [Chat] = rows.compactMap { r in
                 guard let id = r["id"] as? String else { return nil }
                 let kind = r["kind"] as? String ?? "user"
                 kinds[id] = kind
-                let last = (r["lastMessage"] as? [String: Any]).map(Self.message)
-                return Chat(id: id, kind: kind, name: r["name"] as? String ?? id, last: last?.text ?? "",
-                            t: last?.t ?? Date(timeIntervalSince1970: 0))
+                let lm = r["lastMessage"] as? [String: Any]
+                let last = lm.map(Self.message)
+                var preview = last?.text ?? ""
+                if let l = last, ["photo", "sticker", "gif"].contains(l.type) { preview = l.type == "photo" ? "Photo" : l.type.capitalized }
+                return Chat(id: id, kind: kind, name: r["name"] as? String ?? id, last: preview,
+                            t: last?.t ?? Date(timeIntervalSince1970: 0), avatar: (r["avatar"] as? String).flatMap(URL.init(string:)),
+                            unread: r["unread"] as? Int ?? 0, pinned: r["pinned"] as? Bool ?? false,
+                            muted: r["mutedUntil"] != nil && !(r["mutedUntil"] is NSNull),
+                            lastID: lm?["id"] as? String ?? "", lastOut: last?.out ?? false,
+                            lastFrom: last?.from ?? "")
             }
-        } catch { self.error = error.localizedDescription }
+            list.sort { ($0.pinned ? 1 : 0, $0.t) > ($1.pinned ? 1 : 0, $1.t) }
+            notify(list)
+            chats = list
+        } catch { fail(error) }
+    }
+
+    /// A local notification for every new incoming message (except in the chat you're looking at).
+    private func notify(_ list: [Chat]) {
+        if primed {
+            for c in list where !c.lastOut && !c.lastID.isEmpty && seen[c.id] != c.lastID && !c.muted {
+                if current?.id == c.id && UIApplication.shared.applicationState == .active { continue }
+                let who = Local.shared.name(c.id, c.name)
+                let body = c.isGroup && !c.lastFrom.isEmpty ? "\(c.lastFrom): \(c.last)" : c.last
+                Notifier.shared.post(title: who, body: body, thread: c.id)
+            }
+        }
+        for c in list { seen[c.id] = c.lastID }
+        primed = true
+        Notifier.shared.badge(list.filter { !$0.muted }.reduce(0) { $0 + $1.unread })
     }
 
     func open(_ c: Chat, markRead: Bool = true) async {
         current = c; kinds[c.id] = c.kind
         do {
             let j = try await call(thread(c.id) + "/messages", query: [URLQueryItem(name: "limit", value: "200")]) as? [String: Any]
-            msgs = (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t < $1.t }
+            let fresh = (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t < $1.t }
+            // keep not-yet-confirmed messages visible until Zalo returns them
+            let waiting = msgs.filter { m in m.pending && !fresh.contains { f in f.out && f.text == m.text && abs(f.t.timeIntervalSince(m.t)) < 120 } }
+            msgs = fresh + waiting
             if markRead { try await call(thread(c.id) + "/read", method: "POST") }
-        } catch { self.error = error.localizedDescription }
+        } catch { fail(error) }
     }
 
     private func reload(_ id: String) async {
@@ -163,11 +234,39 @@ struct Session: Equatable {
         await loadChats()
     }
 
+    func pin(_ c: Chat) async {
+        do { try await call(thread(c.id) + "/pin", method: "PUT", body: json(["pinned": !c.pinned])); await loadChats() } catch { fail(error) }
+    }
+
+    func mute(_ c: Chat) async {
+        do {
+            try await call(thread(c.id) + "/mute", method: "PUT", body: json(["duration": c.muted ? NSNull() : "forever"]))
+            await loadChats()
+        } catch { fail(error) }
+    }
+
     // MARK: Sending
 
+    /// Shows the message at once, then sends it. Nothing waits on the network.
     func text(_ id: String, _ t: String) async {
-        do { try await call(thread(id) + "/messages", method: "POST", body: json(["text": t])); await reload(id) }
-        catch { self.error = error.localizedDescription }
+        let temp = Msg(id: "tmp-" + UUID().uuidString, out: true, text: t, type: "text", url: nil, t: Date(), pending: true)
+        if current?.id == id { msgs.append(temp) }
+        do { try await call(thread(id) + "/messages", method: "POST", body: json(["text": t])) }
+        catch { msgs.removeAll { $0.id == temp.id }; fail(error); return }
+        await reload(id)
+    }
+
+    func sendVoice(_ id: String, _ file: URL) async {
+        guard let data = try? Data(contentsOf: file) else { return }
+        sending += 1; defer { sending -= 1 }
+        do {
+            try await call(thread(id) + "/voice", query: [URLQueryItem(name: "name", value: "voice.m4a")], method: "POST", body: data, type: "audio/mp4")
+            await reload(id)
+        } catch { fail(error) }
+    }
+
+    func sendCard(_ id: String, _ userID: String) async {
+        do { try await call(thread(id) + "/card", method: "POST", body: json(["userId": userID])); await reload(id) } catch { fail(error) }
     }
 
     /// Sends the file's original bytes. With `compress` on, HEIC and other formats Zalo can't show are
@@ -190,10 +289,11 @@ struct Session: Equatable {
         if images.contains(ext), let s = Self.pixelSize(data) {
             q += [URLQueryItem(name: "width", value: "\(s.0)"), URLQueryItem(name: "height", value: "\(s.1)")]
         }
+        sending += 1; defer { sending -= 1 }
         do {
             try await call(thread(id) + "/attachments", query: q, method: "POST", body: data, type: "application/octet-stream")
             await reload(id)
-        } catch { self.error = error.localizedDescription }
+        } catch { fail(error) }
     }
 
     func searchStickers(_ q: String) async -> [StickerItem] {
@@ -203,12 +303,64 @@ struct Session: Equatable {
                 guard let id = (r["id"] as? Int) ?? Int(r["id"] as? String ?? ""), let url = r["url"] as? String else { return nil }
                 return StickerItem(id: id, url: url)
             }
-        } catch { self.error = error.localizedDescription; return [] }
+        } catch { fail(error); return [] }
     }
 
     func sticker(_ chatID: String, _ s: StickerItem) async {
-        do { try await call(thread(chatID) + "/stickers", method: "POST", body: json(["id": s.id])); await reload(chatID) }
-        catch { self.error = error.localizedDescription }
+        do { try await call(thread(chatID) + "/stickers", method: "POST", body: json(["id": s.id])); await reload(chatID) } catch { fail(error) }
+    }
+
+    // MARK: Contacts and groups
+
+    func loadContacts() async {
+        do {
+            let f = try await call("/api/friends") as? [[String: Any]] ?? []
+            friends = f.compactMap { r in
+                guard let id = r["id"] as? String else { return nil }
+                return Person(id: id, name: r["name"] as? String ?? id, avatar: (r["avatar"] as? String).flatMap(URL.init(string:)))
+            }
+            let q = try await call("/api/friend-requests") as? [[String: Any]] ?? []
+            requests = q.compactMap { r in
+                guard let id = r["id"] as? String else { return nil }
+                return FriendRequest(id: id, name: r["name"] as? String ?? id, note: r["message"] as? String ?? "",
+                                     avatar: (r["avatar"] as? String).flatMap(URL.init(string:)))
+            }
+        } catch { fail(error) }
+    }
+
+    func answer(_ r: FriendRequest, accept: Bool) async {
+        do { try await call("/api/friend-requests/\(enc(r.id))/" + (accept ? "accept" : "reject"), method: "POST"); await loadContacts() } catch { fail(error) }
+    }
+
+    func renameGroup(_ id: String, _ name: String) async {
+        do { try await call("/api/groups/\(enc(id))/name", method: "PUT", body: json(["name": name])); await loadChats() } catch { fail(error) }
+    }
+
+    func addMembers(_ id: String, _ ids: [String]) async {
+        do { try await call("/api/groups/\(enc(id))/members", method: "POST", body: json(["members": ids])) } catch { fail(error) }
+    }
+
+    func leaveGroup(_ id: String) async {
+        do { try await call("/api/groups/\(enc(id))/leave", method: "POST", body: json(["silent": false])); await loadChats() } catch { fail(error) }
+    }
+
+    // MARK: Sync older messages from the phone
+
+    func refreshSync() async {
+        let j = (try? await call("/api/history-sync/status")) as? [String: Any]
+        guard let j else { return }
+        sync = SyncStatus(state: j["state"] as? String ?? "idle", progress: j["progress"] as? Int ?? 0,
+                          detail: j["detail"] as? String ?? "", error: j["error"] as? String)
+    }
+
+    func startSync() async {
+        do { try await call("/api/history-sync/start", method: "POST", body: json([String: String]())) } catch { fail(error); return }
+        for i in 0..<300 {
+            try? await Task.sleep(for: .seconds(1))
+            await refreshSync()
+            if i > 1, !syncActive { break }
+        }
+        await loadChats()
     }
 
     // MARK: Image helpers
@@ -242,11 +394,11 @@ struct Session: Equatable {
     private var hooked = false
     private var pending = false
 
-    /// Runs on every change event from the core; refreshes at most every 0.4 s.
+    /// Runs on every change event from the core; refreshes at most every 0.15 s.
     func refreshSoon() async {
         guard !pending else { return }
         pending = true
-        try? await Task.sleep(for: .milliseconds(400))
+        try? await Task.sleep(for: .milliseconds(150))
         pending = false
         await refreshStatus()
         guard !needsLogin else { return }

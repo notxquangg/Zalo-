@@ -255,3 +255,17 @@ extension View {
         }
     }
 }
+
+// MARK: - Profile, list and attach metrics
+
+extension Theme.Size {
+    static let avatarRow: CGFloat = 46        // chat list and contact rows
+    static let avatarHero: CGFloat = 92       // profile picture
+    static let banner: CGFloat = 150          // profile banner height
+    static let attachTile: CGFloat = 58       // attach grid circle
+    static let voiceBars: CGFloat = 26        // voice bubble waveform height
+}
+
+extension Theme.Space {
+    static let attachGrid: CGFloat = 18
+}

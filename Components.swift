@@ -368,8 +368,9 @@ struct NativeTabBar: View {
 
     static let items: [(symbol: String, title: String)] = [
         ("bubble.left.and.bubble.right", "Chats"),
-        ("face.smiling", "Stickers"),
-        ("slider.horizontal.3", "Settings")
+        ("newspaper", "Newsfeed"),
+        ("person.2", "Contacts"),
+        ("person.crop.circle", "Profile")
     ]
 
     var row: some View {

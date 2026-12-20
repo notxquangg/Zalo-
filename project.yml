@@ -15,6 +15,9 @@ targets:
         CFBundleDisplayName: Zalo Glass
         UILaunchScreen: {}
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
+        NSMicrophoneUsageDescription: Record voice messages to send in Zalo chats.
+        NSLocationWhenInUseUsageDescription: Share your current location in a chat.
+        UIBackgroundModes: [audio]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.zaloglass

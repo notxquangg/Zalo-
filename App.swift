@@ -2,7 +2,10 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-@main struct ZaloGlassApp: App { var body: some Scene { WindowGroup { Root() } } }
+@main struct ZaloGlassApp: App {
+    init() { Notifier.shared.setup() }
+    var body: some Scene { WindowGroup { Root() } }
+}
 
 // Lets Color live in @AppStorage
 extension Color: RawRepresentable {
@@ -39,86 +42,6 @@ func stamp(_ d: Date) -> String {
 
 // MARK: - Root
 
-struct Root: View {
-    @StateObject var s = Store()
-    @State var sel = 0
-    @State var path = NavigationPath()
-    @State var q = ""
-    @AppStorage("base") var base = ""
-    @AppStorage("fontDesign") var design = "default"
-    @AppStorage("fontScale") var fontScale = 3
-    @AppStorage("accent") var accent = Theme.defaultAccent
-    var fd: Font.Design? { ["rounded": Font.Design.rounded, "serif": .serif, "mono": .monospaced][design] }
-    var tint: Color { Theme.resolveTint(accent) }
-    var shown: [Chat] { q.isEmpty ? s.chats : s.chats.filter { $0.name.localizedCaseInsensitiveContains(q) } }
-
-    var body: some View {
-        let _ = base   // re-evaluate when the server URL changes
-        Group {
-            if s.needsLogin {
-                LoginView()
-            } else {
-                switch sel {
-                case 0: chats
-                case 1: Stickers(chatID: nil)
-                default: Settings()
-                }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if !s.needsLogin, sel != 0 || path.isEmpty { NativeTabBar(sel: $sel) } }
-        .environmentObject(s).tint(tint).environment(\.themeTint, tint)
-        .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
-        .alert("Something went wrong", isPresented: Binding(get: { s.error != nil }, set: { _ in s.error = nil })) {
-        } message: { Text(s.error ?? "") }
-        .onChange(of: sel) { _, v in if v == 0 { Task { await s.loadChats() } } }
-        .task { await s.boot() }
-        .onChange(of: s.session.state) { _, st in if st == "ready" { Task { await s.loadChats() } } }
-        .task { await s.live() }
-    }
-
-    var chats: some View {
-        NavigationStack(path: $path) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                    ScreenTitle("Messages")
-                    SearchField(text: $q)
-                    if !shown.isEmpty {
-                        ListPanel {
-                            ForEach(shown) { c in
-                                NavigationLink(value: c) { ChatRow(chat: c) }
-                                    .buttonStyle(PressStyle(scale: 1))
-                                if c.id != shown.last?.id { RowSeparator() }
-                            }
-                        }
-                    }
-                }
-                .padding(.horizontal, Theme.Space.pageList)
-                .padding(.bottom, Theme.Space.scrollTail)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .refreshable { await s.loadChats() }
-            .background(Backdrop())
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationDestination(for: Chat.self) { ChatView(chat: $0) }
-        }
-    }
-}
-
-/// A history list has no "current" row: every row is normal weight with a greyscale avatar.
-struct ChatRow: View {
-    let chat: Chat
-    var body: some View {
-        Row(title: chat.name, sub: chat.last) {
-            Avatar(name: chat.name)
-        } trailing: {
-            Text(stamp(chat.t))
-                .font(Theme.Typo.value)
-                .foregroundStyle(Theme.Palette.ink2)
-                .fixedSize()
-        }
-    }
-}
-
 // MARK: - Settings
 
 struct Settings: View {
@@ -134,9 +57,16 @@ struct Settings: View {
     @AppStorage("tabLabels") var tabLabels = true
     @AppStorage("accent") var accent = Theme.defaultAccent
     @AppStorage("compress") var compress = true
+    @AppStorage("keepAlive") var keepAlive = false
     @State var bgPick: PhotosPickerItem?
     @FocusState var focus: Focus?
     @EnvironmentObject var s: Store
+
+    var syncLine: String {
+        if let e = s.sync.error { return e }
+        if s.syncActive { return s.sync.detail.isEmpty ? "Syncing… \(s.sync.progress)%" : "\(s.sync.progress)% · \(s.sync.detail)" }
+        return "Copy older messages from the Zalo app on your phone"
+    }
 
     static let backgrounds = ["system", "ocean", "sunset", "mint", "graphite", "color", "photo"]
     static let designs = ["default", "rounded", "serif", "mono"]
@@ -197,6 +127,25 @@ struct Settings: View {
 
                 group("Photos") {
                     toggleRow("photo.badge.arrow.down", "Compress photos over 4 MB, convert HEIC", isOn: $compress)
+                }
+
+                group("Notifications") {
+                    Button { Task { await Notifier.shared.ask() } } label: {
+                        Row(title: "Allow notifications", sub: "A banner for each new message while the app is running") {
+                            RowGlyph(symbol: "bell.badge")
+                        } trailing: { ChevronGlyph() }
+                    }
+                    .buttonStyle(PressStyle(scale: 1))
+                    RowSeparator()
+                    toggleRow("antenna.radiowaves.left.and.right", "Stay connected in the background (uses more battery)", isOn: $keepAlive)
+                }
+                .onChange(of: keepAlive) { _, v in KeepAlive.shared.set(v) }
+
+                group("Sync") {
+                    Button { Task { await s.startSync() } } label: {
+                        Row(title: "Sync messages", sub: syncLine) { RowGlyph(symbol: "arrow.triangle.2.circlepath") } trailing: { ChevronGlyph() }
+                    }
+                    .buttonStyle(PressStyle(scale: 1))
                 }
 
                 group("Account") {
@@ -349,191 +298,6 @@ struct Stickers: View {
         r.insert(st, at: 0)
         recentRaw = String(data: (try? JSONEncoder().encode(Array(r.prefix(18)))) ?? Data(), encoding: .utf8) ?? ""
         Task { await s.sticker(c, st); dismiss() }
-    }
-}
-
-// MARK: - Chat
-
-struct ChatView: View {
-    let chat: Chat
-    @EnvironmentObject var s: Store
-    @Environment(\.dismiss) var dismiss
-    @AppStorage("compress") var compress = true
-    @State var text = ""
-    @State var pick: PhotosPickerItem?
-    @State var photos = false
-    @State var importing = false
-    @State var stickers = false
-    var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    var body: some View {
-        let ms = s.msgs
-        ScrollView {
-            LazyVStack(spacing: Theme.Space.bubbleGap) {
-                ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
-                    let prev = i > 0 ? ms[i - 1] : nil
-                    if m.t.timeIntervalSince1970 > 0, prev == nil || m.t.timeIntervalSince(prev!.t) > 3600 {
-                        Text(m.t.formatted(date: .abbreviated, time: .shortened))
-                            .font(Theme.Typo.captionTabular).foregroundStyle(Theme.Palette.ink2)
-                            .padding(.vertical, Theme.Space.labelGap)
-                    }
-                    Bubble(m: m, tail: i == ms.count - 1 || ms[i + 1].out != m.out)
-                        .padding(.top, prev != nil && prev!.out != m.out ? Theme.Space.bubbleTurnGap : 0)
-                }
-                if ms.last?.out == true {
-                    Text("Sent").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
-                        .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Theme.Space.sendInset)
-                }
-            }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.vertical, Theme.Space.labelGap)
-        }
-        .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
-        .background(Backdrop())
-        .safeAreaInset(edge: .top, spacing: 0) { topBar }
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
-        .toolbar(.hidden, for: .navigationBar)
-        .task { s.msgs = []; await s.open(chat) }
-        .photosPicker(isPresented: $photos, selection: $pick, matching: .images)
-        .onChange(of: pick) { _, p in
-            guard let p else { return }
-            Task {
-                if let d = try? await p.loadTransferable(type: Data.self) {
-                    let ext = p.supportedContentTypes.first?.preferredFilenameExtension ?? "bin"
-                    await s.sendFile(chat.id, d, name: "photo." + ext, compress: compress)
-                }
-                pick = nil
-            }
-        }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { r in
-            guard case .success(let u) = r, u.startAccessingSecurityScopedResource() else { return }
-            let d = try? Data(contentsOf: u)
-            u.stopAccessingSecurityScopedResource()
-            if let d { Task { await s.sendFile(chat.id, d, name: u.lastPathComponent, compress: compress) } }
-        }
-        .sheet(isPresented: $stickers) {
-            Stickers(chatID: chat.id)
-                .presentationCornerRadius(Theme.Radius.heroPanel)
-                .presentationDragIndicator(.hidden)
-                .presentationBackground(.regularMaterial)
-        }
-    }
-
-    func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        text = ""
-        Task { await s.text(chat.id, t) }
-    }
-
-    /// Floating chrome: a glass back circle and a glass name pill, no bar background.
-    var topBar: some View {
-        HStack(spacing: Theme.Space.panelPair) {
-            GlassCircleButton(symbol: "chevron.left", label: "Back") { dismiss() }
-            Spacer(minLength: 0)
-            HStack(spacing: Theme.Space.valueGap) {
-                Avatar(name: chat.name, size: Theme.Size.avatarPill)
-                Text(chat.name).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-            }
-            .padding(.horizontal, Theme.Space.pillPad)
-            .frame(height: Theme.Size.control)
-            .glassSurface(Capsule())
-            Spacer(minLength: 0)
-            Color.clear.frame(width: Theme.Size.control, height: Theme.Size.control)
-        }
-        .padding(.horizontal, Theme.Space.pageList)
-        .padding(.top, Theme.Space.sheetTop)
-    }
-
-    /// Composer: attach circle + glass field; the send circle is the screen's one glow-filled control.
-    var bar: some View {
-        HStack(alignment: .bottom, spacing: Theme.Space.composerGap) {
-            Menu {
-                Button("Photo", systemImage: "photo") { photos = true }
-                Button("File", systemImage: "paperclip") { importing = true }
-                Button("Sticker", systemImage: "face.smiling") { stickers = true }
-            } label: {
-                GlassCircleLabel(symbol: "plus")
-            }
-            HStack(alignment: .bottom, spacing: Theme.Space.chipGap) {
-                TextField("", text: $text, prompt: Text("Message").foregroundStyle(Theme.Palette.ink3), axis: .vertical)
-                    .font(Theme.Typo.body)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .lineLimit(1...5)
-                    .padding(.vertical, Theme.Space.composerV)
-                if hasText {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: Theme.Size.glyphSend, weight: .semibold))
-                            .foregroundStyle(Theme.Palette.onGlow)
-                            .frame(width: Theme.Size.sendButton, height: Theme.Size.sendButton)
-                            .background(Theme.Palette.glow, in: Circle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .padding(.bottom, Theme.Space.sendInset)
-                    .accessibilityLabel("Send")
-                    .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .padding(.leading, Theme.Space.composerLead)
-            .padding(.trailing, Theme.Space.sendInset)
-            .frame(minHeight: Theme.Size.control)
-            .glassSurface(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-            .animation(Theme.Motion.tabSlide, value: hasText)
-        }
-        .padding(.horizontal, Theme.Space.pageList)
-        .padding(.bottom, Theme.Space.tabBarBottom)
-    }
-}
-
-struct Bubble: View {
-    let m: Msg
-    let tail: Bool
-    var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.tile,
-                               bottomLeadingRadius: !m.out && tail ? Theme.Radius.ribbon : Theme.Radius.tile,
-                               bottomTrailingRadius: m.out && tail ? Theme.Radius.ribbon : Theme.Radius.tile,
-                               topTrailingRadius: Theme.Radius.tile, style: .continuous)
-    }
-    var isMedia: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
-
-    /// Incoming: white glass with the lit rim. Outgoing: a recessed well. No second hue.
-    @ViewBuilder var fill: some View {
-        if m.out {
-            shape.fill(Theme.Palette.well)
-        } else {
-            shape.fill(Theme.Palette.glass)
-                .overlay(shape.stroke(Theme.rim, lineWidth: Theme.Rim.width))
-        }
-    }
-
-    var body: some View {
-        Group {
-            if let u = m.url, isMedia {
-                AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: {
-                    ProgressView().tint(Theme.Palette.ink2)
-                        .frame(width: Theme.Size.mediaPlaceholder, height: Theme.Size.mediaPlaceholder)
-                }
-                .frame(maxWidth: Theme.Size.mediaMax)
-                .clipShape(m.type == "sticker" ? AnyShape(Rectangle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)))
-            } else {
-                content
-                    .font(Theme.Typo.body)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .padding(.horizontal, Theme.Space.bubbleH).padding(.vertical, Theme.Space.bubbleV)
-                    .background { fill }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: m.out ? .trailing : .leading)
-        .padding(m.out ? .leading : .trailing, Theme.Space.bubbleInset)
-    }
-
-    @ViewBuilder var content: some View {
-        if let u = m.url {
-            Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: "doc") }
-                .tint(Theme.Palette.ink)
-        } else { Text(m.text) }
     }
 }
 
