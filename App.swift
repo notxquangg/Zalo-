@@ -1,6 +1,5 @@
 import SwiftUI
 import PhotosUI
-import WebKit
 import UniformTypeIdentifiers
 
 @main struct ZaloGlassApp: App { var body: some Scene { WindowGroup { Root() } } }
@@ -45,6 +44,7 @@ struct Root: View {
     @State var sel = 0
     @State var path = NavigationPath()
     @State var q = ""
+    @AppStorage("base") var base = ""
     @AppStorage("fontDesign") var design = "default"
     @AppStorage("fontScale") var fontScale = 3
     @AppStorage("accent") var accent = Theme.defaultAccent
@@ -53,20 +53,26 @@ struct Root: View {
     var shown: [Chat] { q.isEmpty ? s.chats : s.chats.filter { $0.name.localizedCaseInsensitiveContains(q) } }
 
     var body: some View {
+        let _ = base   // re-evaluate when the server URL changes
         Group {
-            switch sel {
-            case 0: chats
-            case 1: Stickers(chatID: nil)
-            default: Settings()
+            if s.needsLogin {
+                LoginView()
+            } else {
+                switch sel {
+                case 0: chats
+                case 1: Stickers(chatID: nil)
+                default: Settings()
+                }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { if sel != 0 || path.isEmpty { NativeTabBar(sel: $sel) } }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if !s.needsLogin, sel != 0 || path.isEmpty { NativeTabBar(sel: $sel) } }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)
         .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
         .alert("Something went wrong", isPresented: Binding(get: { s.error != nil }, set: { _ in s.error = nil })) {
         } message: { Text(s.error ?? "") }
         .onChange(of: sel) { _, v in if v == 0 { Task { await s.loadChats() } } }
-        .task { await s.loadChats() }
+        .task { await s.boot() }
+        .onChange(of: s.session.state) { _, st in if st == "ready" { Task { await s.loadChats() } } }
         .task { await s.live() }
     }
 
@@ -130,6 +136,7 @@ struct Settings: View {
     @AppStorage("compress") var compress = true
     @State var bgPick: PhotosPickerItem?
     @FocusState var focus: Focus?
+    @EnvironmentObject var s: Store
 
     static let backgrounds = ["system", "ocean", "sunset", "mint", "graphite", "color", "photo"]
     static let designs = ["default", "rounded", "serif", "mono"]
@@ -189,10 +196,22 @@ struct Settings: View {
                 }
 
                 group("Photos") {
-                    toggleRow("photo.badge.arrow.down", "Compress images Zalo would reject", isOn: $compress)
+                    toggleRow("photo.badge.arrow.down", "Compress photos over 4 MB, convert HEIC", isOn: $compress)
                 }
 
-                group("Server") {
+                group("Account") {
+                    Row(title: s.session.name ?? "Zalo account",
+                        sub: s.session.state == "ready" ? "Connected" : s.session.state.replacingOccurrences(of: "_", with: " ").capitalized) {
+                        RowGlyph(symbol: "person.crop.circle")
+                    }
+                    RowSeparator()
+                    Button { Task { await s.logout() } } label: {
+                        Row(title: "Log out of Zalo") { RowGlyph(symbol: "rectangle.portrait.and.arrow.right") } trailing: { ChevronGlyph() }
+                    }
+                    .buttonStyle(PressStyle(scale: 1))
+                }
+
+                group("Remote server (optional)") {
                     FieldRow(symbol: "link", title: "Server URL") {
                         TextField("", text: $base, prompt: Text("https://…").foregroundStyle(Theme.Palette.ink3))
                             .multilineTextAlignment(.trailing)
@@ -202,7 +221,7 @@ struct Settings: View {
                             .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
                     }
                     RowSeparator()
-                    FieldRow(symbol: "key", title: "App key") {
+                    FieldRow(symbol: "key", title: "Access token") {
                         SecureField("", text: $key, prompt: Text("Required").foregroundStyle(Theme.Palette.ink3))
                             .multilineTextAlignment(.trailing)
                             .font(Theme.Typo.body)
@@ -250,21 +269,18 @@ struct Settings: View {
 
 // MARK: - Stickers
 
-struct Web: UIViewRepresentable {
-    let url: URL
-    func makeUIView(context: Context) -> WKWebView { let w = WKWebView(); w.load(URLRequest(url: url)); return w }
-    func updateUIView(_ v: WKWebView, context: Context) {}
-}
-
-/// Browse stickers.zaloapp.com, copy a sticker ID there, tap "Save copied ID", then tap a saved sticker to send it.
+/// Searches Zalo's own sticker catalogue through the server. Tap one to send it (inside a chat).
 struct Stickers: View {
     var chatID: String?
     @EnvironmentObject var s: Store
-    @AppStorage("stickers") var saved = ""
+    @AppStorage("recentStickers") var recentRaw = ""
     @Environment(\.dismiss) var dismiss
-    var ids: [String] { saved.split(separator: ",").map(String.init) }
+    @State var q = ""
+    @State var results: [StickerItem] = []
+    @State var searched = false
     var inSheet: Bool { chatID != nil }
-    var webShape: RoundedRectangle { RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous) }
+    var recent: [StickerItem] { (try? JSONDecoder().decode([StickerItem].self, from: Data(recentRaw.utf8))) ?? [] }
+    let cols = [GridItem(.adaptive(minimum: 84), spacing: Theme.Space.panelPair)]
 
     var body: some View {
         VStack(spacing: Theme.Space.panelGap) {
@@ -275,48 +291,64 @@ struct Stickers: View {
             } else {
                 ScreenTitle("Stickers")
             }
-            Web(url: URL(string: "https://stickers.zaloapp.com/")!)
-                .clipShape(webShape)
-                .litEdge(webShape)
-            VStack(alignment: .leading, spacing: Theme.Space.labelGap) {
-                SectionLabel("Saved stickers")
-                savedPanel
+            SearchField(text: $q, prompt: "Search stickers")
+                .submitLabel(.search)
+                .onSubmit { Task { await search() } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.labelGap) {
+                    if !results.isEmpty {
+                        SectionLabel("Results")
+                        grid(results)
+                    } else if searched {
+                        Text("No stickers found.").font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                    } else if !recent.isEmpty {
+                        SectionLabel("Recent")
+                        grid(recent)
+                    } else {
+                        Text(inSheet ? "Type a word, like “hello” or “love”, and search."
+                                     : "Search for stickers here. To send one, open a chat and tap + then Sticker.")
+                            .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .padding(.horizontal, Theme.Space.pageList)
         .padding(.bottom, inSheet ? Theme.Space.pageList : Theme.Space.panelGap)
         .background { if !inSheet { Backdrop() } }
+        .onChange(of: q) { _, v in if v.isEmpty { results = []; searched = false } }
     }
 
-    var savedPanel: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.panelPair) {
-            if ids.isEmpty {
-                Text("Copy a sticker ID on the website, then save it here.")
-                    .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Space.chipGap) {
-                        ForEach(ids, id: \.self) { id in
-                            Button {
-                                if let c = chatID { Task { await s.sticker(c, id); dismiss() } }
-                            } label: { Chip(text: String(id.prefix(6)) + "…") }
-                            .buttonStyle(PressStyle())
-                            .contextMenu { Button("Remove", role: .destructive) { saved = ids.filter { $0 != id }.joined(separator: ",") } }
-                        }
+    func grid(_ items: [StickerItem]) -> some View {
+        LazyVGrid(columns: cols, spacing: Theme.Space.panelPair) {
+            ForEach(items) { st in
+                Button { pick(st) } label: {
+                    AsyncImage(url: URL(string: st.url)) { $0.resizable().scaledToFit() } placeholder: {
+                        ProgressView().tint(Theme.Palette.ink2)
                     }
+                    .frame(height: 84)
                 }
+                .buttonStyle(PressStyle())
             }
-            PrimaryCapsuleButton(title: "Save copied sticker ID", symbol: "doc.on.clipboard", action: saveCopied)
         }
         .padding(Theme.Space.panelPad)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .glassSurface(RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous))
     }
 
-    func saveCopied() {
-        let t = (UIPasteboard.general.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.range(of: "^[A-Za-z0-9_-]{8,}$", options: .regularExpression) == nil { s.error = "Copy a sticker ID on the website first." }
-        else if !ids.contains(t) { saved = (ids + [t]).joined(separator: ",") }
+    func search() async {
+        let t = q.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        results = await s.searchStickers(t)
+        searched = true
+    }
+
+    func pick(_ st: StickerItem) {
+        guard let c = chatID else { s.error = "Open a chat and tap + then Sticker to send one."; return }
+        var r = recent.filter { $0.id != st.id }
+        r.insert(st, at: 0)
+        recentRaw = String(data: (try? JSONEncoder().encode(Array(r.prefix(18)))) ?? Data(), encoding: .utf8) ?? ""
+        Task { await s.sticker(c, st); dismiss() }
     }
 }
 
@@ -502,5 +534,97 @@ struct Bubble: View {
             Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: "doc") }
                 .tint(Theme.Palette.ink)
         } else { Text(m.text) }
+    }
+}
+
+// MARK: - Login (QR, like chat.zalo.me)
+
+func qrImage(_ dataURL: String?) -> UIImage? {
+    guard let u = dataURL, let comma = u.firstIndex(of: ","),
+          let d = Data(base64Encoded: String(u[u.index(after: comma)...])) else { return nil }
+    return UIImage(data: d)
+}
+
+struct LoginView: View {
+    @EnvironmentObject var s: Store
+    @AppStorage("base") var base = ""
+    @AppStorage("key") var key = ""
+    @State var editing = false
+    var showServer: Bool { editing || s.session.state == "unreachable" }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+                ScreenTitle("Log in")
+                qrPanel
+                if showServer { serverPanel }
+            }
+            .padding(.horizontal, Theme.Space.pageList)
+            .padding(.bottom, Theme.Space.scrollTail)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(Backdrop())
+        .task { await s.refreshStatus() }
+    }
+
+    var serverPanel: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.labelGap) {
+            SectionLabel("Remote server (optional)")
+            ListPanel {
+                FieldRow(symbol: "link", title: "Server URL") {
+                    TextField("", text: $base, prompt: Text("https://…").foregroundStyle(Theme.Palette.ink3))
+                        .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                        .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
+                }
+                RowSeparator()
+                FieldRow(symbol: "key", title: "Access token") {
+                    SecureField("", text: $key, prompt: Text("Required").foregroundStyle(Theme.Palette.ink3))
+                        .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                }
+            }
+            PrimaryCapsuleButton(title: "Use this server", symbol: "link") { Task { await s.refreshStatus() } }
+        }
+    }
+
+    @ViewBuilder var qrPanel: some View {
+        let st = s.session
+        GlassPanel(radius: Theme.Radius.heroPanel) {
+            VStack(alignment: .leading, spacing: Theme.Space.panelPair) {
+                if let img = qrImage(st.qr), st.state == "awaiting_qr_scan" {
+                    Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+                        .padding(Theme.Space.panelPad)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+                        .frame(maxWidth: 300).frame(maxWidth: .infinity)
+                    Text("Scan with Zalo").font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                    Text("On another phone, open Zalo and tap the QR icon next to search. Zalo only accepts a live scan, not a saved picture.")
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                    ShareLink(item: Image(uiImage: img), preview: SharePreview("Zalo login QR", image: Image(uiImage: img))) {
+                        Label("Send code to another phone", systemImage: "square.and.arrow.up")
+                            .font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                    }
+                } else if st.state == "logging_in" {
+                    ProgressView().tint(Theme.Palette.ink2)
+                    Text("Logging in…").font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                    Text("Confirm on your phone if Zalo asks.").font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                } else if st.state == "unreachable" || st.state == "unknown" {
+                    Text(st.state == "unknown" ? "Connecting…" : "Can't reach the server").font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                    if let e = st.error { Text(e).font(Theme.Typo.note).foregroundStyle(Theme.Palette.error) }
+                } else {
+                    Text("Log in to Zalo").font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                    Text(st.reason == "elsewhere" ? "Zalo logged you out because another device took over. Scan a new code to come back."
+                         : st.reason == "expired" ? "Your saved session expired. Scan a new code."
+                         : "You'll get a QR code to scan with the Zalo app, the same way you log in to chat.zalo.me.")
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                    if let e = st.error { Text(e).font(Theme.Typo.note).foregroundStyle(Theme.Palette.error) }
+                    PrimaryCapsuleButton(title: "Get QR code", symbol: "qrcode") { Task { await s.startLogin() } }
+                }
+                if !showServer {
+                    Button("Use a remote server instead") { editing = true }
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                }
+            }
+            .padding(Theme.Space.panelPad)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 }

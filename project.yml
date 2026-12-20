@@ -21,3 +21,6 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
+        SWIFT_OBJC_BRIDGING_HEADER: zalo_core.h
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/libs"
+        OTHER_LDFLAGS: "-lzalo_ios -lresolv -liconv -lc++ -framework Security -framework CoreFoundation -framework SystemConfiguration"
