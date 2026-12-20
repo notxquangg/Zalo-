@@ -1,0 +1,39 @@
+# Must live at .github/workflows/ipa.yml (GitHub: edit the file and type the full path in the name box)
+name: Build IPA
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-26   # needs the Xcode 26 SDK for Liquid Glass
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the Zalo core (pinned commit) and add the iOS bridge
+        run: |
+          git init -q core && cd core
+          git remote add origin https://github.com/ReptalicaReborn/zalom3ui.git
+          git fetch -q --depth 1 origin b1a307a39c47be2ca746150298be259279fe729d
+          git checkout -q FETCH_HEAD
+          mkdir -p rust/zalo-ios/src
+          cp ../zalo_ios_lib.rs rust/zalo-ios/src/lib.rs
+          cp ../zalo_ios_Cargo.toml rust/zalo-ios/Cargo.toml
+          perl -pi -e 's/"zalo-android",/"zalo-android",\n    "zalo-ios",/' rust/Cargo.toml
+
+      - name: Build the core for iPhone
+        run: |
+          rustup update stable && rustup target add aarch64-apple-ios
+          cd core/rust
+          cargo build --release --target aarch64-apple-ios -p zalo-ios
+          mkdir -p ../../libs
+          cp target/aarch64-apple-ios/release/libzalo_ios.a ../../libs/
+
+      - name: Build the app
+        run: |
+          brew install xcodegen && xcodegen
+          xcodebuild -project ZaloGlass.xcodeproj -scheme ZaloGlass -configuration Release \
+            -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload && cp -R build/Build/Products/Release-iphoneos/ZaloGlass.app Payload/
+          zip -qry ZaloGlass.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with: { name: ZaloGlass-ipa, path: ZaloGlass.ipa }
