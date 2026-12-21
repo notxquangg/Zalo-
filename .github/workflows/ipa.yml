@@ -13,6 +13,7 @@ jobs:
           git remote add origin https://github.com/ReptalicaReborn/zalom3ui.git
           git fetch -q --depth 1 origin b1a307a39c47be2ca746150298be259279fe729d
           git checkout -q FETCH_HEAD
+          git apply ../zalo_core.patch   # profile description, own bio and group member routes
           mkdir -p rust/zalo-ios/src
           cp ../zalo_ios_lib.rs rust/zalo-ios/src/lib.rs
           cp ../zalo_ios_Cargo.toml rust/zalo-ios/Cargo.toml
