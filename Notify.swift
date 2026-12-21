@@ -16,15 +16,24 @@ enum Audio {
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
 
-    func setup() { UNUserNotificationCenter.current().delegate = self }
+    func setup() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = self
+        let reply = UNTextInputNotificationAction(identifier: "reply", title: "Reply", options: [],
+                                                  textInputButtonTitle: "Send", textInputPlaceholder: "Message")
+        let read = UNNotificationAction(identifier: "read", title: "Mark as read", options: [])
+        center.setNotificationCategories([UNNotificationCategory(identifier: "MESSAGE", actions: [reply, read],
+                                                                 intentIdentifiers: [], options: [])])
+    }
 
     func ask() async {
         _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
     }
 
-    func post(title: String, body: String, thread: String) {
+    func post(title: String, body: String, thread: String, kind: String) {
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.sound = .default; c.threadIdentifier = thread
+        c.categoryIdentifier = "MESSAGE"; c.userInfo = ["id": thread, "kind": kind]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
@@ -40,6 +49,23 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+
+    /// Reply and Mark as read run against the Zalo core inside the app.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard let id = info["id"] as? String, let kind = info["kind"] as? String else { return }
+        let path = "/api/threads/\(kind)/\(id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? id)"
+        switch response.actionIdentifier {
+        case "reply":
+            if let r = response as? UNTextInputNotificationResponse,
+               let body = try? JSONSerialization.data(withJSONObject: ["text": r.userText]) {
+                _ = await Core.shared.request("POST", path + "/messages", body: body)
+            }
+        case "read":
+            _ = await Core.shared.request("POST", path + "/read")
+        default: break
+        }
+    }
 }
 
 /// Optional: plays a silent loop so iOS keeps the app (and its Zalo connection) running in the background.

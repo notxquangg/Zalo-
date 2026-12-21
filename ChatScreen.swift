@@ -72,9 +72,15 @@ struct Bubble: View {
     let m: Msg
     let tail: Bool
     var showName = false
+    var reply: (Msg) -> Void = { _ in }
+    var forward: (Msg) -> Void = { _ in }
     @ObservedObject var local = Local.shared
     @ObservedObject var voice = VoicePlayer.shared
     @EnvironmentObject var s: Store
+    @State var viewer: Viewable?
+
+    static let quickReactions: [(key: String, emoji: String)] =
+        [("heart", "❤️"), ("like", "👍"), ("haha", "😆"), ("wow", "😮"), ("cry", "😭"), ("angry", "😡")]
 
     var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.tile,
@@ -82,7 +88,7 @@ struct Bubble: View {
                                bottomTrailingRadius: m.out && tail ? Theme.Radius.ribbon : Theme.Radius.tile,
                                topTrailingRadius: Theme.Radius.tile, style: .continuous)
     }
-    var isMedia: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
+    var isImage: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
     var duration: String { let s = max(m.duration / 1000, 1); return "\(s / 60):" + String(format: "%02d", s % 60) }
 
     /// Incoming: white glass with the lit rim. Outgoing: a recessed well. No second hue.
@@ -94,6 +100,11 @@ struct Bubble: View {
         }
     }
 
+    func toggle(_ key: String) {
+        let mine = m.reactions.contains { $0.mine && $0.key == key }
+        Task { await s.react(m, mine ? nil : key) }
+    }
+
     var body: some View {
         VStack(alignment: m.out ? .trailing : .leading, spacing: Theme.Space.rowTextGap) {
             if showName {
@@ -101,13 +112,30 @@ struct Bubble: View {
                     .padding(.horizontal, Theme.Space.bubbleH)
             }
             Group {
-                if let u = m.url, isMedia {
-                    AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: {
-                        ProgressView().tint(Theme.Palette.ink2)
-                            .frame(width: Theme.Size.mediaPlaceholder, height: Theme.Size.mediaPlaceholder)
+                if let u = m.url, isImage {
+                    Button { if m.type != "sticker" { viewer = Viewable(url: u, isVideo: false) } } label: {
+                        AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: {
+                            ProgressView().tint(Theme.Palette.ink2)
+                                .frame(width: Theme.Size.mediaPlaceholder, height: Theme.Size.mediaPlaceholder)
+                        }
+                        .frame(maxWidth: Theme.Size.mediaMax)
+                        .clipShape(m.type == "sticker" ? AnyShape(Rectangle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)))
                     }
-                    .frame(maxWidth: Theme.Size.mediaMax)
-                    .clipShape(m.type == "sticker" ? AnyShape(Rectangle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)))
+                    .buttonStyle(.plain)
+                } else if m.type == "video", let u = m.url {
+                    Button { viewer = Viewable(url: u, isVideo: true) } label: {
+                        ZStack {
+                            AsyncImage(url: m.thumb) { $0.resizable().scaledToFit() } placeholder: {
+                                Theme.Palette.well.frame(width: Theme.Size.mediaPlaceholder * 1.5, height: Theme.Size.mediaPlaceholder)
+                            }
+                            Image(systemName: "play.fill").font(.system(size: Theme.Size.glyphTab)).foregroundStyle(.white)
+                                .frame(width: Theme.Size.control, height: Theme.Size.control).background(.black.opacity(0.45), in: Circle())
+                        }
+                        .frame(maxWidth: Theme.Size.mediaMax)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Play video")
                 } else if m.type == "voice" {
                     Button { if let u = m.url { voice.toggle(m.id, u) } } label: {
                         HStack(spacing: Theme.Space.valueGap) {
@@ -128,29 +156,77 @@ struct Bubble: View {
                     .buttonStyle(PressStyle())
                     .accessibilityLabel("Voice message, \(duration)")
                 } else {
-                    content
-                        .font(Theme.Typo.body)
-                        .foregroundStyle(Theme.Palette.ink)
-                        .padding(.horizontal, Theme.Space.bubbleH).padding(.vertical, Theme.Space.bubbleV)
-                        .background { fill }
+                    VStack(alignment: .leading, spacing: Theme.Space.rowTextGap) {
+                        if let q = m.quote {
+                            HStack(spacing: Theme.Space.valueGap) {
+                                Rectangle().fill(Theme.Palette.ink3).frame(width: 2)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(q.from).font(Theme.Typo.caption.weight(.semibold))
+                                    Text(q.text).font(Theme.Typo.note).lineLimit(2)
+                                }
+                                .foregroundStyle(Theme.Palette.ink2)
+                            }
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                        content
+                    }
+                    .font(Theme.Typo.body)
+                    .foregroundStyle(m.recalled ? Theme.Palette.ink2 : Theme.Palette.ink)
+                    .padding(.horizontal, Theme.Space.bubbleH).padding(.vertical, Theme.Space.bubbleV)
+                    .background { fill }
                 }
             }
             .opacity(m.pending ? 0.55 : 1)
-            .contextMenu {
-                if !m.pending {
-                    if !m.text.isEmpty && m.type == "text" { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
-                    Button("Save to My Documents", systemImage: "icloud") { Task { await s.saveToDocuments(m) } }
+            .contextMenu { menu }
+
+            if !m.reactions.isEmpty {
+                HStack(spacing: Theme.Space.rowTextGap * 2) {
+                    ForEach(m.reactions, id: \.key) { r in
+                        Button { toggle(r.key) } label: {
+                            Text("\(r.emoji) \(r.count)").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink)
+                                .padding(.horizontal, Theme.Space.valueGap).padding(.vertical, 3)
+                                .background(r.mine ? Theme.Palette.well : Theme.Palette.glass, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
+            }
+            if let code = m.otp {
+                Button { UIPasteboard.general.string = code; s.toast = "Code copied" } label: {
+                    Label("Copy \(code)", systemImage: "doc.on.doc").font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
+                        .padding(.horizontal, Theme.Space.pillPad).frame(height: Theme.Size.chip + 8)
+                        .glassSurface(Capsule())
+                }
+                .buttonStyle(PressStyle())
             }
         }
         .frame(maxWidth: .infinity, alignment: m.out ? .trailing : .leading)
         .padding(m.out ? .leading : .trailing, Theme.Space.bubbleInset)
+        .fullScreenCover(item: $viewer) { MediaViewer(item: $0) }
     }
 
     @ViewBuilder var content: some View {
-        if let u = m.url {
-            Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: "doc") }.tint(Theme.Palette.ink)
+        if let u = m.url, !m.recalled {
+            Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: m.type == "file" ? "doc" : "link") }.tint(Theme.Palette.ink)
         } else { Text(m.text) }
+    }
+
+    @ViewBuilder var menu: some View {
+        if !m.pending && !m.recalled {
+            Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(m) }
+            Menu("React", systemImage: "face.smiling") {
+                ForEach(Self.quickReactions, id: \.key) { r in
+                    Button("\(r.emoji)  \(r.key.capitalized)") { toggle(r.key) }
+                }
+            }
+            if m.type == "text" && !m.text.isEmpty {
+                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
+            }
+            Button("Forward", systemImage: "arrowshape.turn.up.right") { forward(m) }
+            Button("Save to My Documents", systemImage: "icloud") { Task { await s.saveToDocuments(m) } }
+            if m.out { Button("Recall for everyone", systemImage: "arrow.uturn.backward", role: .destructive) { Task { await s.recall(m) } } }
+            Button("Delete for me", systemImage: "trash", role: .destructive) { Task { await s.deleteForMe(m) } }
+        }
     }
 }
 
@@ -474,7 +550,7 @@ struct FontSheet: View {
 // MARK: - Chat
 
 enum ChatSheet: String, Identifiable {
-    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs
+    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera
     var id: String { rawValue }
 }
 enum ImportKind { case document, gif }
@@ -493,6 +569,12 @@ struct ChatView: View {
     @State var cutouts = false
     @State var importing = false
     @State var importKind = ImportKind.document
+    @State var replyTo: Msg?
+    @State var forwarding: Msg?
+    @State var members: [Person] = []
+    @State var mentioned: [Person] = []
+    @State var confirmDelete = false
+    @Environment(\.dismiss) var dismiss
 
     var live: Chat { s.chats.first { $0.id == chat.id } ?? chat }
     var title: String { local.name(chat.id, chat.name) }
@@ -512,7 +594,8 @@ struct ChatView: View {
                                 .padding(.vertical, Theme.Space.labelGap)
                         }
                         Bubble(m: m, tail: i == ms.count - 1 || ms[i + 1].out != m.out || ms[i + 1].fromID != m.fromID,
-                               showName: chat.isGroup && !m.out && first)
+                               showName: chat.isGroup && !m.out && first,
+                               reply: { replyTo = $0 }, forward: { forwarding = $0; sheet = .forward })
                             .padding(.top, first ? Theme.Space.bubbleTurnGap : 0)
                             .id(m.id)
                     }
@@ -520,7 +603,8 @@ struct ChatView: View {
                         Text("Sending…").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Theme.Space.sendInset)
                     } else if let l = ms.last, l.out, !l.pending {
-                        Text("Sent").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
+                        Text(l.status == "seen" ? "Seen" : l.status == "delivered" ? "Delivered" : "Sent")
+                            .font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
                             .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Theme.Space.sendInset)
                     }
                 }
@@ -542,16 +626,26 @@ struct ChatView: View {
         .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }
         .task { s.msgs = []; await s.open(chat) }
+        .task { if chat.isGroup { members = await s.groupMembers(chat.id) } }
+        .onAppear { text = local.drafts[chat.id] ?? "" }
+        .onChange(of: text) { _, v in
+            local.drafts[chat.id] = v.isEmpty ? nil : v
+            if !v.isEmpty { Task { await s.sendTyping(chat.id) } }
+        }
         .onDisappear {
             if s.current?.id == chat.id { s.current = nil }
             Task { await s.loadChats() }
         }
-        .photosPicker(isPresented: $photos, selection: $pick, matching: .images)
+        .photosPicker(isPresented: $photos, selection: $pick, matching: .any(of: [.images, .videos]))
         .photosPicker(isPresented: $cutouts, selection: $cutPick, matching: .images)
         .onChange(of: pick) { _, p in
             guard let p else { return }
             Task {
-                if let d = try? await p.loadTransferable(type: Data.self) {
+                if p.supportedContentTypes.contains(where: { $0.conforms(to: .movie) }) {
+                    if let v = try? await p.loadTransferable(type: VideoFile.self) {
+                        await s.sendVideo(chat.id, v.url, compress: compress)
+                    } else { s.error = "Couldn't read that video." }
+                } else if let d = try? await p.loadTransferable(type: Data.self) {
                     let ext = p.supportedContentTypes.first?.preferredFilenameExtension ?? "bin"
                     await s.sendFile(chat.id, d, name: "photo." + ext, compress: compress)
                 }
@@ -575,6 +669,9 @@ struct ChatView: View {
             u.stopAccessingSecurityScopedResource()
             if let d { Task { await s.sendFile(chat.id, d, name: u.lastPathComponent, compress: compress) } }
         }
+        .confirmationDialog("Delete this conversation?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) { Task { await s.deleteChat(live); dismiss() } }
+        }
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
@@ -588,6 +685,14 @@ struct ChatView: View {
                 case .reminder: ReminderSheet(chatName: title).presentationDetents([.medium])
                 case .font: FontSheet(text: $text).presentationDetents([.medium, .large])
                 case .docs: DocsSheet(target: chat).presentationDetents([.medium, .large])
+                case .forward:
+                    TargetPicker(title: "Forward to", includeFriends: true) { target in
+                        if let m = forwarding { Task { await s.forward(m, fromID: chat.id, fromKind: chat.kind, to: target); s.toast = "Forwarded" } }
+                    }
+                case .camera:
+                    CameraPicker { img in
+                        if let d = img.jpegData(compressionQuality: 0.92) { Task { await s.sendFile(chat.id, d, name: "photo.jpg", compress: compress) } }
+                    }
                 case .info:
                     if chat.isGroup { GroupInfoSheet(chat: live) }
                     else { PersonSheet(person: Person(id: chat.id, name: chat.name, avatar: chat.avatar), isMe: false, onMessage: nil) }
@@ -604,8 +709,35 @@ struct ChatView: View {
     func send() {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return }
-        text = ""
-        Task { await s.text(chat.id, t) }
+        let mentions = mentionPayload(t)
+        let quote = replyTo
+        text = ""; replyTo = nil; mentioned = []
+        Task { await s.text(chat.id, t, quote: quote, mentions: mentions) }
+    }
+
+    /// @mentions as Zalo wants them: who, where in the text, and how long.
+    func mentionPayload(_ t: String) -> [[String: Any]] {
+        let ns = t as NSString
+        return mentioned.compactMap { p in
+            let r = ns.range(of: "@" + p.name)
+            return r.location == NSNotFound ? nil : ["uid": p.id, "pos": r.location, "len": r.length]
+        }
+    }
+
+    /// The word being typed after an @, when this is a group.
+    var mentionQuery: String? {
+        guard chat.isGroup, let r = text.range(of: "@", options: .backwards) else { return nil }
+        let tail = String(text[r.upperBound...])
+        return tail.contains(" ") || tail.contains("\n") ? nil : tail
+    }
+    var mentionChoices: [Person] {
+        guard let q = mentionQuery else { return [] }
+        return Array(members.filter { q.isEmpty || $0.name.localizedStandardContains(q) }.prefix(6))
+    }
+
+    func pickMention(_ p: Person) {
+        if let r = text.range(of: "@", options: .backwards) { text = String(text[..<r.lowerBound]) + "@" + p.name + " " }
+        mentioned.append(p)
     }
 
     /// Closes the attach sheet first, then runs the action, so pickers can open.
@@ -617,7 +749,8 @@ struct ChatView: View {
     func attachItems() -> [(symbol: String, title: String, action: () -> Void)] {
         var a: [(symbol: String, title: String, action: () -> Void)] = []
         func add(_ sym: String, _ title: String, _ f: @escaping () -> Void) { a.append((sym, title, { go(f) })) }
-        add("photo", "Photo") { photos = true }
+        add("photo", "Photo or video") { photos = true }
+        add("camera", "Camera") { sheet = .camera }
         add("doc", "Document") { importKind = .document; importing = true }
         add("icloud", "My Documents") { sheet = .docs }
         add("face.smiling", "Sticker") { sheet = .stickers }
@@ -662,23 +795,66 @@ struct ChatView: View {
         Button { sheet = .info } label: {
             HStack(spacing: Theme.Space.valueGap) {
                 Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: Theme.Size.avatarPill)
-                Text(title).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
+                    if s.isTyping(chat.id) { Text("typing…").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2) }
+                }
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(chat.isGroup ? "Group info" : "Profile")
     }
 
+    var exportText: String {
+        s.msgs.map { m in
+            "[\(m.t.formatted(date: .abbreviated, time: .shortened))] \(m.out ? "Me" : (m.from.isEmpty ? title : m.from)): \(m.text)"
+        }.joined(separator: "\n")
+    }
+
     var moreMenu: some View {
         Menu {
             Button(live.pinned ? "Unpin" : "Pin", systemImage: live.pinned ? "pin.slash" : "pin") { Task { await s.pin(live) } }
             Button(live.muted ? "Unmute" : "Mute", systemImage: live.muted ? "bell" : "bell.slash") { Task { await s.mute(live) } }
+            Button("Mark as unread", systemImage: "circle.fill") { Task { await s.markUnread(live); dismiss() } }
+            ShareLink("Export chat", item: exportText)
             Button("Info", systemImage: "info.circle") { sheet = .info }
+            Button("Delete conversation", systemImage: "trash", role: .destructive) { confirmDelete = true }
         } label: { Image(systemName: "ellipsis") }
     }
 
     var bar: some View {
-        GlassGroup { Group { if rec.active { recordingBar } else { composer } } }
+        VStack(spacing: Theme.Space.labelGap) {
+            if !mentionChoices.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: Theme.Space.chipGap) {
+                        ForEach(mentionChoices) { p in
+                            Button { pickMention(p) } label: {
+                                Text("@" + p.name).font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
+                                    .padding(.horizontal, Theme.Space.pillPad).frame(height: Theme.Size.chip + 8)
+                                    .glassSurface(Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                }
+            }
+            if let r = replyTo {
+                HStack(spacing: Theme.Space.valueGap) {
+                    Rectangle().fill(Theme.Palette.ink3).frame(width: 2)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Replying to " + (r.out ? "yourself" : (r.from.isEmpty ? title : r.from))).font(Theme.Typo.caption.weight(.semibold))
+                        Text(r.text).font(Theme.Typo.note).lineLimit(1)
+                    }
+                    .foregroundStyle(Theme.Palette.ink2)
+                    Spacer()
+                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Palette.ink3) }
+                        .buttonStyle(.plain).accessibilityLabel("Cancel reply")
+                }
+                .padding(.horizontal, Theme.Space.labelInset)
+                .frame(height: Theme.Size.control)
+            }
+            GlassGroup { Group { if rec.active { recordingBar } else { composer } } }
+        }
             .padding(.horizontal, Theme.Space.pageList)
             .padding(.top, Theme.Space.labelGap)
             .padding(.bottom, Theme.Space.labelGap)

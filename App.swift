@@ -47,6 +47,8 @@ struct Settings: View {
     @AppStorage("accent") var accent = Theme.defaultAccent
     @AppStorage("compress") var compress = true
     @AppStorage("keepAlive") var keepAlive = false
+    @AppStorage("readReceipts") var readReceipts = true
+    @AppStorage("sendTyping") var sendTyping = true
     @State var bgPick: PhotosPickerItem?
     @FocusState var focus: Focus?
     @EnvironmentObject var s: Store
@@ -129,6 +131,12 @@ struct Settings: View {
                     toggleRow("antenna.radiowaves.left.and.right", "Stay connected in the background (uses more battery)", isOn: $keepAlive)
                 }
                 .onChange(of: keepAlive) { _, v in KeepAlive.shared.set(v) }
+
+                group("Privacy") {
+                    toggleRow("eye", "Let people see when I've read their messages (restart the app to apply)", isOn: $readReceipts)
+                    RowSeparator()
+                    toggleRow("ellipsis.bubble", "Let people see when I'm typing", isOn: $sendTyping)
+                }
 
                 group("Sync") {
                     Button { Task { await s.startSync() } } label: {

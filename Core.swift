@@ -5,7 +5,7 @@ import Foundation
 final class Core: @unchecked Sendable {
     static let shared = Core()
     private var handle: UnsafeMutableRawPointer?
-    private var listener: (@Sendable () -> Void)?
+    private var listener: (@Sendable (String) -> Void)?
     private let lock = NSLock()
 
     private final class Box {
@@ -19,7 +19,8 @@ final class Core: @unchecked Sendable {
         if handle == nil {
             let dir = URL.applicationSupportDirectory.appending(path: "zalo", directoryHint: .isDirectory)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            handle = dir.path.withCString { zc_start($0) }
+            let receipts = UserDefaults.standard.object(forKey: "readReceipts") as? Bool ?? true
+            handle = dir.path.withCString { zc_start($0, receipts) }
         }
         return handle
     }
@@ -38,12 +39,12 @@ final class Core: @unchecked Sendable {
         }
     }
 
-    /// Calls `f` for every event the core emits (new message, status change, ...).
-    func subscribe(_ f: @escaping @Sendable () -> Void) {
+    /// Calls `f` with the JSON of every event the core emits (new message, typing, status change, ...).
+    func subscribe(_ f: @escaping @Sendable (String) -> Void) {
         guard let h = core() else { return }
         listener = f
-        zc_subscribe(h, { ctx, _ in
-            Unmanaged<Core>.fromOpaque(ctx!).takeUnretainedValue().listener?()
+        zc_subscribe(h, { ctx, json in
+            Unmanaged<Core>.fromOpaque(ctx!).takeUnretainedValue().listener?(json.map { String(cString: $0) } ?? "")
         }, Unmanaged.passUnretained(self).toOpaque())
     }
 }

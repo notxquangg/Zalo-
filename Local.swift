@@ -13,6 +13,7 @@ final class Local: ObservableObject {
     @Published var posts: [LocalPost] = Local.load("posts") ?? [] { didSet { Local.save("posts", posts) } }
     @Published var quick: [String] = Local.load("quick") ?? ["On my way", "Call you later", "Thank you!"] { didSet { Local.save("quick", quick) } }
     @Published var banks: [BankAccount] = Local.load("banks") ?? [] { didSet { Local.save("banks", banks) } }
+    @Published var drafts: [String: String] = Local.load("drafts") ?? [:] { didSet { Local.save("drafts", drafts) } }
     @Published var rev = 0
 
     private var cache: [String: UIImage] = [:]

@@ -322,6 +322,11 @@ struct GroupInfoSheet: View {
                     ListPanel {
                         ForEach(people) { p in
                             Button { picked = p } label: { PersonRow(person: p) }.buttonStyle(PressStyle(scale: 1))
+                                .contextMenu {
+                                    Button("Remove from group", systemImage: "person.badge.minus", role: .destructive) {
+                                        Task { await s.removeMember(chat.id, p.id); members.removeAll { $0.id == p.id } }
+                                    }
+                                }
                             if p.id != people.last?.id { RowSeparator() }
                         }
                     }
@@ -344,6 +349,7 @@ struct GroupInfoSheet: View {
         }
         .confirmationDialog("Leave this group?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Leave group", role: .destructive) { Task { await s.leaveGroup(chat.id); dismiss() } }
+            Button("Leave without telling the group", role: .destructive) { Task { await s.leaveGroup(chat.id, silent: true); dismiss() } }
         }
         .presentationCornerRadius(Theme.Radius.heroPanel)
         .presentationBackground(.regularMaterial)
@@ -469,6 +475,7 @@ struct ContactsView: View {
     @Environment(\.themeTint) var tint
     @State var q = ""
     @State var selected: Person?
+    @State var contactSheet: ContactSheet?
 
     func matches(_ id: String, _ name: String) -> Bool {
         q.isEmpty || name.localizedCaseInsensitiveContains(q) || local.name(id, name).localizedCaseInsensitiveContains(q)
@@ -494,6 +501,19 @@ struct ContactsView: View {
                                     .buttonStyle(.plain)
                                 }
                                 if r.id != s.requests.last?.id { RowSeparator() }
+                            }
+                        }
+                    }
+
+                    if !s.sentRequests.isEmpty && q.isEmpty {
+                        SectionLabel("Sent requests")
+                        ListPanel {
+                            ForEach(s.sentRequests) { r in
+                                PersonRow(person: Person(id: r.id, name: r.name, avatar: r.avatar), sub: "Waiting for a reply") {
+                                    Button("Cancel") { Task { await s.cancelRequest(r) } }
+                                        .font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink2).buttonStyle(.plain)
+                                }
+                                if r.id != s.sentRequests.last?.id { RowSeparator() }
                             }
                         }
                     }
@@ -530,6 +550,14 @@ struct ContactsView: View {
             .background(Backdrop())
             .navigationTitle("Contacts")
             .searchable(text: $q)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Add friend", systemImage: "person.badge.plus") { contactSheet = .addFriend }
+                        Button("New group", systemImage: "person.3") { contactSheet = .newGroup }
+                    } label: { Image(systemName: "plus") }
+                }
+            }
             .task { await s.loadContacts() }
             .sheet(item: $selected) { p in
                 PersonSheet(person: p, isMe: false) { person in
@@ -537,6 +565,108 @@ struct ContactsView: View {
                 }
             }
         }
+        .sheet(item: $contactSheet) { which in
+            Group {
+                switch which {
+                case .addFriend: AddFriendSheet()
+                case .newGroup: NewGroupSheet { chat in if let chat { open(chat) } }
+                }
+            }
+            .presentationCornerRadius(Theme.Radius.heroPanel)
+            .presentationBackground(.regularMaterial)
+        }
+    }
+}
+
+enum ContactSheet: String, Identifiable {
+    case addFriend, newGroup
+    var id: String { rawValue }
+}
+
+/// Find someone by phone number and send a friend request.
+struct AddFriendSheet: View {
+    @EnvironmentObject var s: Store
+    @Environment(\.dismiss) var dismiss
+    @State var phone = ""
+    @State var found: FoundUser?
+    @State var note = "Hello! Let's be friends on Zalo."
+
+    func search() { Task { found = await s.findUser(phone: phone.trimmingCharacters(in: .whitespaces)) } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("Add friend")
+            ListPanel {
+                FieldRow(symbol: "phone", title: "Phone") {
+                    TextField("", text: $phone, prompt: Text("Number with country code").foregroundStyle(Theme.Palette.ink3))
+                        .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                        .keyboardType(.phonePad)
+                }
+            }
+            PrimaryCapsuleButton(title: "Find", symbol: "magnifyingglass") { search() }
+            if let f = found {
+                ListPanel {
+                    PersonRow(person: Person(id: f.id, name: f.name, avatar: f.avatar),
+                              sub: f.isFriend ? "Already friends" : f.requested ? "Request already sent" : nil)
+                }
+                if !f.isFriend && !f.requested {
+                    ListPanel {
+                        FieldRow(symbol: "text.bubble", title: "Message") {
+                            TextField("", text: $note).multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                        }
+                    }
+                    PrimaryCapsuleButton(title: "Send request", symbol: "person.badge.plus") {
+                        Task { await s.sendFriendRequest(f.id, message: note); dismiss() }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, Theme.Space.pageList)
+    }
+}
+
+/// Make a group chat: a name and at least two friends.
+struct NewGroupSheet: View {
+    let created: (Chat?) -> Void
+    @EnvironmentObject var s: Store
+    @ObservedObject var local = Local.shared
+    @Environment(\.dismiss) var dismiss
+    @State var name = ""
+    @State var chosen: Set<String> = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("New group")
+            ListPanel {
+                FieldRow(symbol: "pencil", title: "Name") {
+                    TextField("", text: $name, prompt: Text("Group name").foregroundStyle(Theme.Palette.ink3))
+                        .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                }
+            }
+            ScrollView {
+                ListPanel {
+                    ForEach(s.friends) { p in
+                        Button { if chosen.contains(p.id) { chosen.remove(p.id) } else { chosen.insert(p.id) } } label: {
+                            PersonRow(person: p) {
+                                Image(systemName: chosen.contains(p.id) ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(chosen.contains(p.id) ? Theme.Palette.tint : Theme.Palette.ink3)
+                            }
+                        }
+                        .buttonStyle(PressStyle(scale: 1))
+                        if p.id != s.friends.last?.id { RowSeparator() }
+                    }
+                }
+            }
+            PrimaryCapsuleButton(title: chosen.count < 2 ? "Pick at least 2 friends" : "Create group (\(chosen.count))", symbol: "person.3") {
+                guard chosen.count >= 2 else { return }
+                Task { let c = await s.createGroup(name: name.trimmingCharacters(in: .whitespaces), members: Array(chosen)); created(c); dismiss() }
+            }
+        }
+        .padding(.horizontal, Theme.Space.pageList)
+        .padding(.bottom, Theme.Space.pageList)
     }
 }
 

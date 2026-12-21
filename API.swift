@@ -21,6 +21,11 @@ struct Chat: Identifiable, Hashable {
     var isGroup: Bool { kind == "group" }
 }
 
+struct Reaction: Hashable { let key: String; let emoji: String; let count: Int; let mine: Bool }
+struct Quote: Hashable { let id: String; let from: String; let text: String }
+struct SearchHit: Identifiable { let id: String; let chat: Chat; let message: Msg }
+struct FoundUser: Equatable { let id: String; let name: String; let avatar: URL?; let isFriend: Bool; let requested: Bool }
+
 struct Msg: Identifiable {
     let id: String
     let out: Bool
@@ -32,6 +37,12 @@ struct Msg: Identifiable {
     var fromID = ""
     var duration = 0          // voice length, ms
     var pending = false       // shown instantly, not yet confirmed by Zalo
+    var quote: Quote? = nil
+    var reactions: [Reaction] = []
+    var status = ""           // your own messages: sent, delivered, seen
+    var otp: String? = nil    // a one-time code Zalo spotted in the message
+    var recalled = false
+    var thumb: URL? = nil     // still frame for videos
 }
 
 struct Person: Identifiable, Hashable { let id: String; var name: String; var avatar: URL? }
@@ -57,6 +68,8 @@ struct Session: Equatable {
     @Published var msgs: [Msg] = []
     @Published var friends: [Person] = []
     @Published var requests: [FriendRequest] = []
+    @Published var sentRequests: [FriendRequest] = []
+    @Published var typing: [String: Date] = [:]
     @Published var session = Session()
     @Published var sync = SyncStatus()
     @Published var sending = 0
@@ -176,10 +189,21 @@ struct Session: Equatable {
         let visual = ["photo", "sticker", "gif"].contains(kind ?? "") && url != nil
         if text.isEmpty && !visual && kind != "voice" { text = "[\(kind ?? "message")]" }
         if kind == "voice" { text = "Voice message" }
+        let recalled = m["recalled"] as? Bool ?? false
+        if recalled { text = "This message was recalled" }
+        let quote = (m["quote"] as? [String: Any]).map {
+            Quote(id: $0["msgId"] as? String ?? "", from: $0["fromName"] as? String ?? "", text: $0["text"] as? String ?? "")
+        }
+        let reactions = (m["reactions"] as? [[String: Any]] ?? []).map {
+            Reaction(key: $0["key"] as? String ?? "", emoji: $0["emoji"] as? String ?? "",
+                     count: $0["count"] as? Int ?? 1, mine: $0["mine"] as? Bool ?? false)
+        }
         return Msg(id: m["id"] as? String ?? UUID().uuidString, out: m["isSelf"] as? Bool ?? false, text: text,
                    type: kind ?? "text", url: url, t: Date(timeIntervalSince1970: ts / 1000),
                    from: m["fromName"] as? String ?? "", fromID: m["fromId"] as? String ?? "",
-                   duration: Int((a?["duration"] as? Double) ?? 0))
+                   duration: Int((a?["duration"] as? Double) ?? 0), quote: quote, reactions: reactions,
+                   status: m["status"] as? String ?? "", otp: m["otp"] as? String, recalled: recalled,
+                   thumb: (a?["thumb"] as? String).flatMap(URL.init(string:)))
     }
 
     func loadChats() async {
@@ -213,7 +237,7 @@ struct Session: Equatable {
                 if current?.id == c.id && UIApplication.shared.applicationState == .active { continue }
                 let who = Local.shared.name(c.id, c.name)
                 let body = c.isGroup && !c.lastFrom.isEmpty ? "\(c.lastFrom): \(c.last)" : c.last
-                Notifier.shared.post(title: who, body: body, thread: c.id)
+                Notifier.shared.post(title: who, body: body, thread: c.id, kind: c.kind)
             }
         }
         for c in list { seen[c.id] = c.lastID }
@@ -252,10 +276,14 @@ struct Session: Equatable {
     // MARK: Sending
 
     /// Shows the message at once, then sends it. Nothing waits on the network.
-    func text(_ id: String, _ t: String) async {
-        let temp = Msg(id: "tmp-" + UUID().uuidString, out: true, text: t, type: "text", url: nil, t: Date(), pending: true)
+    func text(_ id: String, _ t: String, quote: Msg? = nil, mentions: [[String: Any]] = []) async {
+        let q = quote.map { Quote(id: $0.id, from: $0.out ? "You" : $0.from, text: $0.text) }
+        let temp = Msg(id: "tmp-" + UUID().uuidString, out: true, text: t, type: "text", url: nil, t: Date(), pending: true, quote: q)
         if current?.id == id { msgs.append(temp) }
-        do { try await call(thread(id) + "/messages", method: "POST", body: json(["text": t])) }
+        var body: [String: Any] = ["text": t]
+        if let quote { body["quoteId"] = quote.id }
+        if !mentions.isEmpty { body["mentions"] = mentions }
+        do { try await call(thread(id) + "/messages", method: "POST", body: json(body)) }
         catch { msgs.removeAll { $0.id == temp.id }; fail(error); return }
         await reload(id)
     }
@@ -324,6 +352,12 @@ struct Session: Equatable {
                 return Person(id: id, name: r["name"] as? String ?? id, avatar: (r["avatar"] as? String).flatMap(URL.init(string:)))
             }
             let q = try await call("/api/friend-requests") as? [[String: Any]] ?? []
+            let sent = try await call("/api/friend-requests/sent") as? [[String: Any]] ?? []
+            sentRequests = sent.compactMap { r in
+                guard let id = r["id"] as? String else { return nil }
+                return FriendRequest(id: id, name: r["name"] as? String ?? id, note: r["message"] as? String ?? "",
+                                     avatar: (r["avatar"] as? String).flatMap(URL.init(string:)))
+            }
             requests = q.compactMap { r in
                 guard let id = r["id"] as? String else { return nil }
                 return FriendRequest(id: id, name: r["name"] as? String ?? id, note: r["message"] as? String ?? "",
@@ -344,8 +378,118 @@ struct Session: Equatable {
         do { try await call("/api/groups/\(enc(id))/members", method: "POST", body: json(["members": ids])) } catch { fail(error) }
     }
 
-    func leaveGroup(_ id: String) async {
-        do { try await call("/api/groups/\(enc(id))/leave", method: "POST", body: json(["silent": false])); await loadChats() } catch { fail(error) }
+    func leaveGroup(_ id: String, silent: Bool = false) async {
+        do { try await call("/api/groups/\(enc(id))/leave", method: "POST", body: json(["silent": silent])); await loadChats() } catch { fail(error) }
+    }
+
+    func createGroup(name: String, members: [String]) async -> Chat? {
+        do {
+            let j = try await call("/api/groups", method: "POST", body: json(["name": name, "members": members])) as? [String: Any]
+            await loadChats()
+            if let id = (j?["id"] as? String) ?? (j?["groupId"] as? String) { return chats.first { $0.id == id } }
+            return nil
+        } catch { fail(error); return nil }
+    }
+
+    func removeMember(_ group: String, _ user: String) async {
+        do { try await call("/api/groups/\(enc(group))/members/\(enc(user))", method: "DELETE"); toast = "Removed from the group" } catch { fail(error) }
+    }
+
+    // MARK: Message actions, search, typing, friends
+
+    func react(_ m: Msg, _ key: String?) async {
+        guard let c = current else { return }
+        do {
+            try await call(thread(c.id) + "/messages/\(enc(m.id))/reaction", method: "PUT", body: json(["reaction": key ?? NSNull()]))
+            await open(c, markRead: false)
+        } catch { fail(error) }
+    }
+
+    func recall(_ m: Msg) async {
+        guard let c = current else { return }
+        do { try await call(thread(c.id) + "/messages/\(enc(m.id))/recall", method: "POST"); await open(c, markRead: false) } catch { fail(error) }
+    }
+
+    func deleteForMe(_ m: Msg) async {
+        guard let c = current else { return }
+        do { try await call(thread(c.id) + "/messages/\(enc(m.id))", method: "DELETE"); msgs.removeAll { $0.id == m.id } } catch { fail(error) }
+    }
+
+    func markUnread(_ c: Chat) async {
+        kinds[c.id] = c.kind
+        do { try await call(thread(c.id) + "/unread", method: "POST"); await loadChats() } catch { fail(error) }
+    }
+
+    func deleteChat(_ c: Chat) async {
+        kinds[c.id] = c.kind
+        do { try await call(thread(c.id), method: "DELETE"); chats.removeAll { $0.id == c.id } } catch { fail(error) }
+    }
+
+    func search(_ q: String) async -> [SearchHit] {
+        let j = (try? await call("/api/search", query: [URLQueryItem(name: "q", value: q), URLQueryItem(name: "limit", value: "30")])) as? [String: Any]
+        return (j?["results"] as? [[String: Any]] ?? []).compactMap { r in
+            guard let tid = r["threadId"] as? String, let mj = r["message"] as? [String: Any] else { return nil }
+            let chat = Chat(id: tid, kind: r["threadKind"] as? String ?? "user", name: r["threadName"] as? String ?? tid, last: "",
+                            t: Date(timeIntervalSince1970: 0), avatar: (r["threadAvatar"] as? String).flatMap(URL.init(string:)))
+            let m = Self.message(mj)
+            return SearchHit(id: tid + "/" + m.id, chat: chat, message: m)
+        }
+    }
+
+    func isTyping(_ id: String) -> Bool { typing[id] != nil }
+    private var lastTypingSent = Date.distantPast
+
+    /// Tells the other person you're typing (at most every 4 seconds).
+    func sendTyping(_ id: String) async {
+        guard UserDefaults.standard.object(forKey: "sendTyping") as? Bool ?? true,
+              Date().timeIntervalSince(lastTypingSent) > 4 else { return }
+        lastTypingSent = Date()
+        _ = try? await call(thread(id) + "/typing", method: "POST")
+    }
+
+    /// Handles one live event from the core.
+    func handle(event json: String) async {
+        if let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+           (o["type"] as? String) == "typing" {
+            if let tid = o["threadId"] as? String, (o["uid"] as? String) != session.ownID {
+                typing[tid] = Date()
+                try? await Task.sleep(for: .seconds(6))
+                if let t = typing[tid], Date().timeIntervalSince(t) > 5.5 { typing[tid] = nil }
+            }
+            return
+        }
+        await refreshSoon()
+    }
+
+    func findUser(phone: String) async -> FoundUser? {
+        guard let j = (try? await call("/api/users/find", query: [URLQueryItem(name: "phone", value: phone)])) as? [String: Any],
+              let id = j["id"] as? String else { error = "No Zalo account found for that number."; return nil }
+        return FoundUser(id: id, name: j["name"] as? String ?? id, avatar: (j["avatar"] as? String).flatMap(URL.init(string:)),
+                         isFriend: j["isFriend"] as? Bool ?? false, requested: j["requested"] as? Bool ?? false)
+    }
+
+    func sendFriendRequest(_ id: String, message: String) async {
+        do {
+            try await call("/api/friend-requests", method: "POST", body: json(["userId": id, "message": message]))
+            toast = "Friend request sent"
+            await loadContacts()
+        } catch { fail(error) }
+    }
+
+    func cancelRequest(_ r: FriendRequest) async {
+        do { try await call("/api/friend-requests/\(enc(r.id))", method: "DELETE"); await loadContacts() } catch { fail(error) }
+    }
+
+    func sendVideo(_ id: String, _ file: URL, compress: Bool) async {
+        sending += 1; defer { sending -= 1 }
+        guard let v = await Video.prepare(file, compress: compress) else { error = "Couldn't read that video."; return }
+        var body = v.thumb
+        body.append(v.data)
+        let q = [URLQueryItem(name: "name", value: "video.mp4"), URLQueryItem(name: "thumbSize", value: "\(v.thumb.count)"),
+                 URLQueryItem(name: "durationMs", value: "\(v.durationMs)"), URLQueryItem(name: "width", value: "\(v.width)"),
+                 URLQueryItem(name: "height", value: "\(v.height)")]
+        do { try await call(thread(id) + "/attachments", query: q, method: "POST", body: body, type: "application/octet-stream"); await reload(id) }
+        catch { fail(error) }
     }
 
     // MARK: Profiles, group members and My Documents
@@ -471,7 +615,7 @@ struct Session: Equatable {
             if !remote {
                 if !hooked {
                     hooked = true
-                    Core.shared.subscribe { [weak self] in Task { @MainActor in await self?.refreshSoon() } }
+                    Core.shared.subscribe { [weak self] json in Task { @MainActor in await self?.handle(event: json) } }
                 }
                 try? await Task.sleep(for: .seconds(2))
                 continue

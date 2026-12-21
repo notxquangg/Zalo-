@@ -78,9 +78,11 @@ struct ChatsTab: View {
     @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
     @State var q = ""
+    @State var newChat = false
+    @State var hits: [SearchHit] = []
     var shown: [Chat] {
         let all = s.chats.filter { $0.id != s.session.ownID }   // your own chat is the My Documents row
-        return q.isEmpty ? all : all.filter { local.name($0.id, $0.name).localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+        return q.isEmpty ? all : all.filter { local.name($0.id, $0.name).localizedStandardContains(q) || $0.name.localizedStandardContains(q) }
     }
 
     func openDocuments() {
@@ -125,11 +127,25 @@ struct ChatsTab: View {
                                 .contextMenu {
                                     Button(c.pinned ? "Unpin" : "Pin", systemImage: c.pinned ? "pin.slash" : "pin") { Task { await s.pin(c) } }
                                     Button(c.muted ? "Unmute" : "Mute", systemImage: c.muted ? "bell" : "bell.slash") { Task { await s.mute(c) } }
+                                    Button("Mark as unread", systemImage: "circle.fill") { Task { await s.markUnread(c) } }
+                                    Button("Delete conversation", systemImage: "trash", role: .destructive) { Task { await s.deleteChat(c) } }
                                 }
                             if c.id != shown.last?.id { RowSeparator() }
                         }
                     }
-                    if shown.isEmpty && !q.isEmpty {
+                    if !hits.isEmpty {
+                        SectionLabel("Messages")
+                        ListPanel {
+                            ForEach(hits) { h in
+                                Button { openChat = h.chat } label: {
+                                    PersonRow(person: Person(id: h.chat.id, name: h.chat.name, avatar: h.chat.avatar), sub: h.message.text)
+                                }
+                                .buttonStyle(PressStyle(scale: 1))
+                                if h.id != hits.last?.id { RowSeparator() }
+                            }
+                        }
+                    }
+                    if shown.isEmpty && hits.isEmpty && !q.isEmpty {
                         Text("No matches.").font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
                             .padding(.horizontal, Theme.Space.labelInset)
                     }
@@ -142,6 +158,19 @@ struct ChatsTab: View {
             .background(Backdrop())
             .navigationTitle("Messages")
             .searchable(text: $q)
+            .task(id: q) {
+                guard q.count >= 2 else { hits = []; return }
+                try? await Task.sleep(for: .milliseconds(300))
+                if !Task.isCancelled { hits = await s.search(q) }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { newChat = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat")
+                }
+            }
+            .sheet(isPresented: $newChat) {
+                TargetPicker(title: "New chat", includeFriends: true) { c in openChat = c }.presentationBackground(.regularMaterial)
+            }
             .navigationDestination(item: $openChat) { ChatView(chat: $0) }
         }
     }
@@ -151,7 +180,15 @@ struct ChatsTab: View {
 struct ChatRow: View {
     let chat: Chat
     @ObservedObject var local = Local.shared
+    @EnvironmentObject var s: Store
     @Environment(\.themeTint) var tint
+
+    /// What the second line shows, and whether it is a live status (typing, draft) rather than the last message.
+    var preview: (text: String, live: Bool) {
+        if s.isTyping(chat.id) { return ("typing…", true) }
+        if let d = local.drafts[chat.id], !d.isEmpty { return ("Draft: " + d, true) }
+        return ((chat.isGroup && !chat.lastFrom.isEmpty && !chat.lastOut ? chat.lastFrom + ": " : "") + chat.last, false)
+    }
 
     var body: some View {
         HStack(spacing: Theme.Space.iconGap) {
@@ -164,8 +201,8 @@ struct ChatRow: View {
                     if chat.pinned { Image(systemName: "pin.fill").font(.system(size: 11)).foregroundStyle(Theme.Palette.ink3) }
                     if chat.muted { Image(systemName: "bell.slash.fill").font(.system(size: 11)).foregroundStyle(Theme.Palette.ink3) }
                 }
-                Text((chat.isGroup && !chat.lastFrom.isEmpty && !chat.lastOut ? chat.lastFrom + ": " : "") + chat.last)
-                    .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).lineLimit(2)
+                Text(preview.text)
+                    .font(Theme.Typo.note).foregroundStyle(preview.live ? tint : Theme.Palette.ink2).lineLimit(2)
             }
             Spacer(minLength: Theme.Space.valueGap)
             VStack(alignment: .trailing, spacing: Theme.Space.rowTextGap * 2) {
