@@ -1,0 +1,135 @@
+diff --git a/rust/zalo-proto/src/api/friends.rs b/rust/zalo-proto/src/api/friends.rs
+index cdabf1d..d2ef678 100644
+--- a/rust/zalo-proto/src/api/friends.rs
++++ b/rust/zalo-proto/src/api/friends.rs
+@@ -75,6 +75,21 @@ impl ZaloClient {
+             .await
+     }
+ 
++    /// Updates your own profile description (`POST /api/social/profile/status`, params in both URL and body).
++    pub async fn update_profile_bio(&self, status: &str) -> Result<Value> {
++        let base = self.require_service("profile")?;
++        let params = json!({ "status": status });
++        let encrypted = crate::crypto::encode_aes(&self.ctx.secret_key, &params.to_string())?;
++        self.http
++            .post_encrypted(
++                &self.ctx,
++                &format!("{base}/api/social/profile/status"),
++                &params,
++                &[("params", encrypted.as_str())],
++            )
++            .await
++    }
++
+     /// Fetches last online status for a user (`GET /api/social/profile/lastOnline`).
+     pub async fn last_online(&self, uid: &str) -> Result<Value> {
+         let base = self.require_service("profile")?;
+diff --git a/rust/zalo-server/src/api.rs b/rust/zalo-server/src/api.rs
+index dddbec4..9e1472f 100644
+--- a/rust/zalo-server/src/api.rs
++++ b/rust/zalo-server/src/api.rs
+@@ -82,6 +82,7 @@ macro_rules! with_api_methods {
+             // friends
+             get_all_friends(count: Option<u32>, page: Option<u32>, avatar_size: Option<AvatarSize>) -> Value;
+             get_user_info(user_ids: &'a [String], avatar_size: Option<AvatarSize>) -> Value;
++            update_profile_bio(status: &'a str) -> Value;
+             last_online(uid: &'a str) -> Value;
+             find_user(phone_number: &'a str, avatar_size: Option<AvatarSize>) -> Value;
+             get_friend_recommendations() -> Value;
+diff --git a/rust/zalo-server/src/dispatch.rs b/rust/zalo-server/src/dispatch.rs
+index 7d6a98c..11eb7e5 100644
+--- a/rust/zalo-server/src/dispatch.rs
++++ b/rust/zalo-server/src/dispatch.rs
+@@ -462,6 +462,15 @@ async fn dispatch_parsed_inner(
+             "GET" => handle_get_find_user(state, query).await,
+             _ => Ok(empty_response(405)),
+         },
++        ["api", "users", user_id, "profile"] => match method {
++            "GET" => Ok(json_response(200, &state.session.user_profile(user_id).await?)),
++            _ => Ok(empty_response(405)),
++        },
++        ["api", "me", "profile"] => match method {
++            "GET" => Ok(json_response(200, &state.session.own_profile().await?)),
++            "PUT" => handle_put_my_bio(state, &body).await,
++            _ => Ok(empty_response(405)),
++        },
+         ["api", "users", user_id, "block"] => match method {
+             "POST" => {
+                 state.session.block_user(user_id).await?;
+@@ -533,6 +542,7 @@ async fn dispatch_parsed_inner(
+             _ => Ok(empty_response(405)),
+         },
+         ["api", "groups", id, "members"] => match method {
++            "GET" => Ok(json_response(200, &state.session.group_members(id).await?)),
+             "POST" => handle_post_add_group_members(state, id, &body).await,
+             _ => Ok(empty_response(405)),
+         },
+@@ -1164,6 +1174,16 @@ async fn handle_put_friend_alias(
+     Ok(empty_response(204))
+ }
+ 
++async fn handle_put_my_bio(state: &AppState, body: &Bytes) -> ApiResult<EmbeddedResponse> {
++    let val = parse_json_body(body)?;
++    let bio = val
++        .get("bio")
++        .and_then(|v| v.as_str())
++        .ok_or_else(|| HttpError::bad_request("bio must be a string"))?;
++    state.session.set_own_bio(bio.trim()).await?;
++    Ok(empty_response(204))
++}
++
+ async fn handle_get_find_user(
+     state: &AppState,
+     query: &HashMap<String, String>,
+diff --git a/rust/zalo-server/src/session.rs b/rust/zalo-server/src/session.rs
+index 6d0fa79..3438b6e 100644
+--- a/rust/zalo-server/src/session.rs
++++ b/rust/zalo-server/src/session.rs
+@@ -3889,6 +3889,47 @@ impl ZaloSession {
+         })
+     }
+ 
++    /// A person's profile as Zalo has it: description (`bio`), cover picture, birthday and gender.
++    pub async fn user_profile(&self, user_id: &str) -> Result<Value, HttpError> {
++        let client = self.api()?;
++        let res = client
++            .get_user_info(&[user_id.to_string()], Some(zalo_proto::types::AvatarSize::Large))
++            .await
++            .map_err(proto_to_http_error)?;
++        for key in ["changed_profiles", "unchanged_profiles"] {
++            let Some(map) = res.get(key).and_then(|v| v.as_object()) else { continue };
++            for (raw_id, p) in map {
++                if raw_id.split('_').next().unwrap_or(raw_id) != user_id {
++                    continue;
++                }
++                let name = non_empty_str(p.get("displayName"))
++                    .or_else(|| non_empty_str(p.get("zaloName")))
++                    .unwrap_or_else(|| user_id.to_string());
++                return Ok(json!({
++                    "id": user_id,
++                    "name": name,
++                    "avatar": non_empty_str(p.get("avatar")).unwrap_or_default(),
++                    "cover": non_empty_str(p.get("cover")).unwrap_or_default(),
++                    "bio": non_empty_str(p.get("status")).unwrap_or_default(),
++                    "birthday": non_empty_str(p.get("sdob")).unwrap_or_default(),
++                    "gender": p.get("gender").cloned().unwrap_or(Value::Null),
++                }));
++            }
++        }
++        Err(HttpError::not_found("Profile not found"))
++    }
++
++    pub async fn own_profile(&self) -> Result<Value, HttpError> {
++        let id = self.own_id().ok_or_else(|| HttpError::bad_request("Not logged in"))?;
++        self.user_profile(&id).await
++    }
++
++    pub async fn set_own_bio(&self, text: &str) -> Result<(), HttpError> {
++        let client = self.api()?;
++        client.update_profile_bio(text).await.map_err(proto_to_http_error)?;
++        Ok(())
++    }
++
+     pub async fn set_friend_alias(&self, user_id: &str, alias: &str) -> Result<(), HttpError> {
+         let trimmed: String = alias.trim().chars().take(MAX_ALIAS_LENGTH).collect();
+         if trimmed.is_empty() {

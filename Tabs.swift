@@ -36,22 +36,33 @@ extension PersonRow where Trailing == EmptyView {
     init(person: Person, sub: String? = nil) { self.init(person: person, sub: sub, trailing: { EmptyView() }) }
 }
 
-/// Banner, picture, name and description. Banner, private picture and description are kept on this iPhone.
+/// Banner, picture, name and description from Zalo. Your private picture, banner and note go on top.
 struct ProfileHeader: View {
     let person: Person
     var isMe = false
+    @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
+
+    var gradient: some View {
+        LinearGradient(colors: [Theme.Atmosphere.native.top, Theme.Palette.haze], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
     var body: some View {
         let key = isMe ? "me" : person.id
+        let info = s.profiles[key]
         let _ = local.rev
+        let name = isMe ? (info?.name.isEmpty == false ? info!.name : person.name)
+                        : local.name(person.id, info?.name.isEmpty == false ? info!.name : person.name)
+        let note = (local.notes[key] ?? "").isEmpty ? (info?.bio ?? "") : (local.notes[key] ?? "")
         VStack(alignment: .leading, spacing: Theme.Space.panelPair) {
             ZStack(alignment: .bottomLeading) {
                 Group {
                     if let b = local.banner(key) {
                         Image(uiImage: b).resizable().scaledToFill()
+                    } else if let c = info?.cover {
+                        AsyncImage(url: c) { $0.resizable().scaledToFill() } placeholder: { gradient }
                     } else {
-                        LinearGradient(colors: [Theme.Atmosphere.native.top, Theme.Palette.haze], startPoint: .topLeading, endPoint: .bottomTrailing)
+                        gradient
                     }
                 }
                 .frame(height: Theme.Size.banner)
@@ -59,7 +70,7 @@ struct ProfileHeader: View {
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.heroPanel, style: .continuous))
 
-                Portrait(id: key, name: person.name, url: person.avatar, size: Theme.Size.avatarHero)
+                Portrait(id: key, name: name, url: person.avatar ?? info?.avatar, size: Theme.Size.avatarHero)
                     .overlay(Circle().stroke(Theme.Palette.canvas, lineWidth: 4))
                     .padding(.leading, Theme.Space.panelPad)
                     .offset(y: Theme.Size.avatarHero / 2)
@@ -67,13 +78,12 @@ struct ProfileHeader: View {
             .padding(.bottom, Theme.Size.avatarHero / 2)
 
             VStack(alignment: .leading, spacing: Theme.Space.rowTextGap) {
-                Text(isMe ? person.name : local.name(person.id, person.name)).font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
-                if let note = local.notes[key], !note.isEmpty {
-                    Text(note).font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
-                }
+                Text(name).font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                if !note.isEmpty { Text(note).font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2) }
             }
             .padding(.horizontal, Theme.Space.labelInset)
         }
+        .task(id: key) { await s.loadProfile(isMe ? nil : person.id) }
     }
 }
 
@@ -86,6 +96,9 @@ struct PersonSheet: View {
     @Environment(\.dismiss) var dismiss
     @State var picPick: PhotosPickerItem?
     @State var bannerPick: PhotosPickerItem?
+    @State var bioDraft = ""
+    @State var savingBio = false
+    @EnvironmentObject var s: Store
     var key: String { isMe ? "me" : person.id }
 
     var body: some View {
@@ -97,6 +110,19 @@ struct PersonSheet: View {
                 if let onMessage {
                     PrimaryCapsuleButton(title: "Message", symbol: "bubble.left") { dismiss(); onMessage(person) }
                 }
+                if isMe {
+                    SectionLabel("On Zalo")
+                    ListPanel {
+                        FieldRow(symbol: "text.alignleft", title: "Description") {
+                            TextField("", text: $bioDraft, prompt: Text("Write about yourself").foregroundStyle(Theme.Palette.ink3), axis: .vertical)
+                                .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                                .lineLimit(1...4)
+                        }
+                    }
+                    PrimaryCapsuleButton(title: savingBio ? "Saving…" : "Save to Zalo", symbol: "checkmark") {
+                        Task { savingBio = true; await s.setBio(bioDraft); savingBio = false }
+                    }
+                }
                 SectionLabel("Only you see this")
                 ListPanel {
                     if !isMe {
@@ -107,13 +133,15 @@ struct PersonSheet: View {
                         }
                         RowSeparator()
                     }
-                    FieldRow(symbol: "text.alignleft", title: "Description") {
-                        TextField("", text: Binding(get: { local.notes[key] ?? "" }, set: { local.notes[key] = $0 }),
-                                  prompt: Text("Add a few words").foregroundStyle(Theme.Palette.ink3), axis: .vertical)
-                            .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
-                            .lineLimit(1...3)
+                    if !isMe {
+                        FieldRow(symbol: "note.text", title: "Your note") {
+                            TextField("", text: Binding(get: { local.notes[key] ?? "" }, set: { local.notes[key] = $0 }),
+                                      prompt: Text("Shown instead of their description").foregroundStyle(Theme.Palette.ink3), axis: .vertical)
+                                .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                                .lineLimit(1...3)
+                        }
+                        RowSeparator()
                     }
-                    RowSeparator()
                     PhotosPicker(selection: $picPick, matching: .images) {
                         Row(title: "Profile picture", sub: local.picture(key) == nil ? "Using Zalo's picture" : "Using your own photo") {
                             RowGlyph(symbol: "person.crop.circle")
@@ -150,6 +178,7 @@ struct PersonSheet: View {
             .padding(.bottom, Theme.Space.scrollTail)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task { if isMe { await s.loadProfile(nil); bioDraft = s.profiles["me"]?.bio ?? "" } }
         .onChange(of: picPick) { _, p in
             guard let p else { return }
             Task { if let d = try? await p.loadTransferable(type: Data.self) { local.setImage("pic-" + key, d) }; picPick = nil }
@@ -238,6 +267,9 @@ struct GroupInfoSheet: View {
     @State var name = ""
     @State var adding = false
     @State var leaving = false
+    @State var members: [Person] = []
+    @State var picked: Person?
+    var people: [Person] { members.isEmpty ? seen : members }
 
     /// People we've seen write in this chat (Zalo doesn't list every member to apps).
     var seen: [Person] {
@@ -282,17 +314,18 @@ struct GroupInfoSheet: View {
                     .buttonStyle(PressStyle(scale: 1))
                 }
 
-                SectionLabel("People in this chat")
-                if seen.isEmpty {
-                    Text("People who write here will show up in this list.")
+                SectionLabel(people.isEmpty ? "Members" : "Members · \(people.count)")
+                if people.isEmpty {
+                    Text("Loading members…")
                         .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
                 } else {
                     ListPanel {
-                        ForEach(seen) { p in
-                            PersonRow(person: p)
-                            if p.id != seen.last?.id { RowSeparator() }
+                        ForEach(people) { p in
+                            Button { picked = p } label: { PersonRow(person: p) }.buttonStyle(PressStyle(scale: 1))
+                            if p.id != people.last?.id { RowSeparator() }
                         }
                     }
+                    .sheet(item: $picked) { p in PersonSheet(person: p, isMe: false, onMessage: nil) }
                 }
 
                 Button { leaving = true } label: {
@@ -304,6 +337,7 @@ struct GroupInfoSheet: View {
             .padding(.bottom, Theme.Space.scrollTail)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task { members = await s.groupMembers(chat.id) }
         .sheet(isPresented: $adding) {
             MemberPicker { ids in Task { await s.addMembers(chat.id, ids) } }
                 .presentationBackground(.regularMaterial)
@@ -400,34 +434,29 @@ struct FeedView: View {
     var avatar: URL? { s.session.avatar.flatMap(URL.init(string:)) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                ScreenTitle("Newsfeed")
-                Button { composing = true } label: {
-                    ListPanel {
-                        HStack(spacing: Theme.Space.iconGap) {
-                            Portrait(id: "me", name: me, url: avatar, size: Theme.Size.avatarRow)
-                            Text("What's on your mind?").font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink2)
-                            Spacer()
-                            Image(systemName: "square.and.pencil").foregroundStyle(Theme.Palette.ink2)
-                        }
-                        .padding(.horizontal, Theme.Space.panelPad)
-                        .frame(minHeight: Theme.Space.rowTwoLine)
-                        .contentShape(Rectangle())
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+                    Text("Zalo doesn't let other apps read or post to its Timeline, so posts here stay on this iPhone.")
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
+                    if local.posts.isEmpty {
+                        Text("No posts yet. Tap the pencil to write one.")
+                            .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
                     }
+                    ForEach(local.posts) { p in PostCard(post: p, name: me, avatar: avatar) }
                 }
-                .buttonStyle(PressStyle(scale: 1))
-
-                Text("Zalo doesn't let other apps read or post to its Timeline, so posts here stay on this iPhone.")
-                    .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
-
-                ForEach(local.posts) { p in PostCard(post: p, name: me, avatar: avatar) }
+                .padding(.horizontal, Theme.Space.pageList)
+                .padding(.bottom, Theme.Space.labelGap)
             }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.bottom, Theme.Space.scrollTail)
+            .background(Backdrop())
+            .navigationTitle("Newsfeed")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { composing = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New post")
+                }
+            }
+            .sheet(isPresented: $composing) { PostSheet() }
         }
-        .background(Backdrop())
-        .sheet(isPresented: $composing) { PostSheet() }
     }
 }
 
@@ -448,63 +477,64 @@ struct ContactsView: View {
     var groups: [Chat] { s.chats.filter { $0.isGroup && matches($0.id, $0.name) } }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                ScreenTitle("Contacts")
-                SearchField(text: $q)
-
-                if !s.requests.isEmpty && q.isEmpty {
-                    SectionLabel("Friend requests")
-                    ListPanel {
-                        ForEach(s.requests) { r in
-                            PersonRow(person: Person(id: r.id, name: r.name, avatar: r.avatar), sub: r.note.isEmpty ? "Wants to be friends" : r.note) {
-                                HStack(spacing: Theme.Space.panelPair) {
-                                    Button("Decline") { Task { await s.answer(r, accept: false) } }
-                                        .font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink2)
-                                    Button("Accept") { Task { await s.answer(r, accept: true) } }
-                                        .font(Theme.Typo.label).foregroundStyle(tint)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+                    if !s.requests.isEmpty && q.isEmpty {
+                        SectionLabel("Friend requests")
+                        ListPanel {
+                            ForEach(s.requests) { r in
+                                PersonRow(person: Person(id: r.id, name: r.name, avatar: r.avatar), sub: r.note.isEmpty ? "Wants to be friends" : r.note) {
+                                    HStack(spacing: Theme.Space.panelPair) {
+                                        Button("Decline") { Task { await s.answer(r, accept: false) } }
+                                            .font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink2)
+                                        Button("Accept") { Task { await s.answer(r, accept: true) } }
+                                            .font(Theme.Typo.label).foregroundStyle(tint)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
-                                .buttonStyle(.plain)
+                                if r.id != s.requests.last?.id { RowSeparator() }
                             }
-                            if r.id != s.requests.last?.id { RowSeparator() }
                         }
                     }
-                }
 
-                if !groups.isEmpty {
-                    SectionLabel("Groups")
-                    ListPanel {
-                        ForEach(groups) { g in
-                            Button { open(g) } label: { PersonRow(person: Person(id: g.id, name: g.name, avatar: g.avatar)) }
-                                .buttonStyle(PressStyle(scale: 1))
-                            if g.id != groups.last?.id { RowSeparator() }
+                    if !groups.isEmpty {
+                        SectionLabel("Groups")
+                        ListPanel {
+                            ForEach(groups) { g in
+                                Button { open(g) } label: { PersonRow(person: Person(id: g.id, name: g.name, avatar: g.avatar)) }
+                                    .buttonStyle(PressStyle(scale: 1))
+                                if g.id != groups.last?.id { RowSeparator() }
+                            }
                         }
                     }
-                }
 
-                SectionLabel("Friends · \(friends.count)")
-                if friends.isEmpty {
-                    Text(q.isEmpty ? "Your Zalo friends appear here." : "No matches.")
-                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
-                } else {
-                    ListPanel {
-                        ForEach(friends) { p in
-                            Button { selected = p } label: { PersonRow(person: p) }.buttonStyle(PressStyle(scale: 1))
-                            if p.id != friends.last?.id { RowSeparator() }
+                    SectionLabel("Friends · \(friends.count)")
+                    if friends.isEmpty {
+                        Text(q.isEmpty ? "Your Zalo friends appear here." : "No matches.")
+                            .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
+                    } else {
+                        ListPanel {
+                            ForEach(friends) { p in
+                                Button { selected = p } label: { PersonRow(person: p) }.buttonStyle(PressStyle(scale: 1))
+                                if p.id != friends.last?.id { RowSeparator() }
+                            }
                         }
                     }
                 }
+                .padding(.horizontal, Theme.Space.pageList)
+                .padding(.bottom, Theme.Space.labelGap)
             }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.bottom, Theme.Space.scrollTail)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable { await s.loadContacts() }
-        .background(Backdrop())
-        .task { await s.loadContacts() }
-        .sheet(item: $selected) { p in
-            PersonSheet(person: p, isMe: false) { person in
-                open(Chat(id: person.id, kind: "user", name: person.name, last: "", t: Date(), avatar: person.avatar))
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await s.loadContacts() }
+            .background(Backdrop())
+            .navigationTitle("Contacts")
+            .searchable(text: $q)
+            .task { await s.loadContacts() }
+            .sheet(item: $selected) { p in
+                PersonSheet(person: p, isMe: false) { person in
+                    open(Chat(id: person.id, kind: "user", name: person.name, last: "", t: Date(), avatar: person.avatar))
+                }
             }
         }
     }
@@ -520,31 +550,34 @@ struct ProfileView: View {
     var me: Person { Person(id: "me", name: s.session.name ?? "Me", avatar: s.session.avatar.flatMap(URL.init(string:))) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                Color.clear.frame(height: Theme.Size.control + Theme.Space.panelPair)   // room for the settings button
-                ProfileHeader(person: me, isMe: true)
-                PrimaryCapsuleButton(title: "Edit profile", symbol: "pencil") { editing = true }
-                SectionLabel("My posts")
-                if local.posts.isEmpty {
-                    Text("Posts you write on the Newsfeed tab show up here. They stay on this iPhone.")
-                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
-                } else {
-                    ForEach(local.posts) { p in PostCard(post: p, name: me.name, avatar: me.avatar) }
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+                    ProfileHeader(person: me, isMe: true)
+                    PrimaryCapsuleButton(title: "Edit profile", symbol: "pencil") { editing = true }
+                    SectionLabel("My posts")
+                    if local.posts.isEmpty {
+                        Text("Posts you write on the Newsfeed tab show up here. They stay on this iPhone.")
+                            .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
+                    } else {
+                        ForEach(local.posts) { p in PostCard(post: p, name: me.name, avatar: me.avatar) }
+                    }
+                }
+                .padding(.horizontal, Theme.Space.pageList)
+                .padding(.bottom, Theme.Space.labelGap)
+            }
+            .background(Backdrop())
+            .navigationTitle("Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                 }
             }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.bottom, Theme.Space.scrollTail)
+            .sheet(isPresented: $settings) {
+                Settings().presentationCornerRadius(Theme.Radius.heroPanel).presentationBackground(.regularMaterial)
+            }
+            .sheet(isPresented: $editing) { PersonSheet(person: me, isMe: true, onMessage: nil) }
         }
-        .background(Backdrop())
-        .overlay(alignment: .topLeading) {
-            GlassCircleButton(symbol: "gearshape", label: "Settings") { settings = true }
-                .padding(.leading, Theme.Space.pageList)
-                .padding(.top, Theme.Space.sheetTop)
-        }
-        .sheet(isPresented: $settings) {
-            Settings().presentationCornerRadius(Theme.Radius.heroPanel).presentationBackground(.regularMaterial)
-        }
-        .sheet(isPresented: $editing) { PersonSheet(person: me, isMe: true, onMessage: nil) }
     }
 }

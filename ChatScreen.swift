@@ -74,6 +74,7 @@ struct Bubble: View {
     var showName = false
     @ObservedObject var local = Local.shared
     @ObservedObject var voice = VoicePlayer.shared
+    @EnvironmentObject var s: Store
 
     var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.tile,
@@ -135,6 +136,12 @@ struct Bubble: View {
                 }
             }
             .opacity(m.pending ? 0.55 : 1)
+            .contextMenu {
+                if !m.pending {
+                    if !m.text.isEmpty && m.type == "text" { Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text } }
+                    Button("Save to My Documents", systemImage: "icloud") { Task { await s.saveToDocuments(m) } }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: m.out ? .trailing : .leading)
         .padding(m.out ? .leading : .trailing, Theme.Space.bubbleInset)
@@ -467,14 +474,13 @@ struct FontSheet: View {
 // MARK: - Chat
 
 enum ChatSheet: String, Identifiable {
-    case attach, stickers, doodle, quick, bank, card, reminder, font, info
+    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs
     var id: String { rawValue }
 }
 enum ImportKind { case document, gif }
 
 struct ChatView: View {
     let chat: Chat
-    let back: () -> Void
     @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
     @StateObject var rec = Recorder()
@@ -528,12 +534,18 @@ struct ChatView: View {
             }
         }
         .background(Backdrop())
-        .safeAreaInset(edge: .top, spacing: 0) { topBar }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) { titleButton }
+            ToolbarItem(placement: .topBarTrailing) { moreMenu }
+        }
+        .toolbar(.hidden, for: .tabBar)
         .safeAreaInset(edge: .bottom, spacing: 0) { bar }
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { v in
-            if v.startLocation.x < 30, v.translation.width > 80, abs(v.translation.height) < 80 { back() }
-        })
         .task { s.msgs = []; await s.open(chat) }
+        .onDisappear {
+            if s.current?.id == chat.id { s.current = nil }
+            Task { await s.loadChats() }
+        }
         .photosPicker(isPresented: $photos, selection: $pick, matching: .images)
         .photosPicker(isPresented: $cutouts, selection: $cutPick, matching: .images)
         .onChange(of: pick) { _, p in
@@ -575,6 +587,7 @@ struct ChatView: View {
                 case .card: PersonPicker { p in Task { await s.sendCard(chat.id, p.id) } }
                 case .reminder: ReminderSheet(chatName: title).presentationDetents([.medium])
                 case .font: FontSheet(text: $text).presentationDetents([.medium, .large])
+                case .docs: DocsSheet(target: chat).presentationDetents([.medium, .large])
                 case .info:
                     if chat.isGroup { GroupInfoSheet(chat: live) }
                     else { PersonSheet(person: Person(id: chat.id, name: chat.name, avatar: chat.avatar), isMe: false, onMessage: nil) }
@@ -606,6 +619,7 @@ struct ChatView: View {
         func add(_ sym: String, _ title: String, _ f: @escaping () -> Void) { a.append((sym, title, { go(f) })) }
         add("photo", "Photo") { photos = true }
         add("doc", "Document") { importKind = .document; importing = true }
+        add("icloud", "My Documents") { sheet = .docs }
         add("face.smiling", "Sticker") { sheet = .stickers }
         add("person.crop.square", "Cutout sticker") { cutouts = true }
         add("doc.on.clipboard", "Paste image") { pasteImage() }
@@ -643,38 +657,31 @@ struct ChatView: View {
 
     func mmss(_ n: Int) -> String { "\(n / 60):" + String(format: "%02d", n % 60) }
 
-    /// Floating chrome: a glass back circle, a glass name pill, and a menu. No bar background.
-    var topBar: some View {
-        HStack(spacing: Theme.Space.panelPair) {
-            GlassCircleButton(symbol: "chevron.left", label: "Back") { back() }
-            Spacer(minLength: 0)
-            Button { sheet = .info } label: {
-                HStack(spacing: Theme.Space.valueGap) {
-                    Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: Theme.Size.avatarPill)
-                    Text(title).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-                }
-                .padding(.horizontal, Theme.Space.pillPad)
-                .frame(height: Theme.Size.control)
-                .glassSurface(Capsule())
+    /// The name pill in the system navigation bar. Tapping it opens the profile or group info.
+    var titleButton: some View {
+        Button { sheet = .info } label: {
+            HStack(spacing: Theme.Space.valueGap) {
+                Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: Theme.Size.avatarPill)
+                Text(title).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel(chat.isGroup ? "Group info" : "Profile")
-            Spacer(minLength: 0)
-            Menu {
-                Button(live.pinned ? "Unpin" : "Pin", systemImage: live.pinned ? "pin.slash" : "pin") { Task { await s.pin(live) } }
-                Button(live.muted ? "Unmute" : "Mute", systemImage: live.muted ? "bell" : "bell.slash") { Task { await s.mute(live) } }
-                Button("Info", systemImage: "info.circle") { sheet = .info }
-            } label: { GlassCircleLabel(symbol: "ellipsis") }
         }
-        .padding(.horizontal, Theme.Space.pageList)
-        .padding(.top, Theme.Space.sheetTop)
+        .buttonStyle(.plain)
+        .accessibilityLabel(chat.isGroup ? "Group info" : "Profile")
+    }
+
+    var moreMenu: some View {
+        Menu {
+            Button(live.pinned ? "Unpin" : "Pin", systemImage: live.pinned ? "pin.slash" : "pin") { Task { await s.pin(live) } }
+            Button(live.muted ? "Unmute" : "Mute", systemImage: live.muted ? "bell" : "bell.slash") { Task { await s.mute(live) } }
+            Button("Info", systemImage: "info.circle") { sheet = .info }
+        } label: { Image(systemName: "ellipsis") }
     }
 
     var bar: some View {
-        Group { if rec.active { recordingBar } else { composer } }
+        GlassGroup { Group { if rec.active { recordingBar } else { composer } } }
             .padding(.horizontal, Theme.Space.pageList)
             .padding(.top, Theme.Space.labelGap)
-            .padding(.bottom, Theme.Space.tabBarBottom)
+            .padding(.bottom, Theme.Space.labelGap)
     }
 
     /// Attach circle + glass field; the send circle is the screen's one glow-filled control.
@@ -741,5 +748,59 @@ struct ChatView: View {
             }
             .buttonStyle(PressStyle()).accessibilityLabel("Send voice message")
         }
+    }
+}
+
+/// Pick something from My Documents (your chat with yourself) to send in this chat.
+struct DocsSheet: View {
+    let target: Chat
+    @EnvironmentObject var s: Store
+    @Environment(\.dismiss) var dismiss
+    @State var items: [Msg] = []
+    @State var loaded = false
+
+    func symbol(_ type: String) -> String {
+        switch type {
+        case "photo", "gif", "sticker": return "photo"
+        case "file": return "doc"
+        case "voice": return "waveform"
+        case "link": return "link"
+        default: return "text.alignleft"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("My Documents")
+            ScrollView {
+                if items.isEmpty {
+                    Text(loaded ? "Nothing here yet. Touch and hold a message in any chat and choose Save to My Documents."
+                                : "Loading…")
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.Space.labelInset)
+                } else {
+                    ListPanel {
+                        ForEach(items) { m in
+                            Button {
+                                Task {
+                                    if let me = s.session.ownID { await s.forward(m, fromID: me, fromKind: "user", to: target) }
+                                    dismiss()
+                                }
+                            } label: {
+                                Row(title: m.text.isEmpty ? m.type.capitalized : m.text,
+                                    sub: m.t.formatted(date: .abbreviated, time: .shortened)) {
+                                    RowGlyph(symbol: symbol(m.type))
+                                }
+                            }
+                            .buttonStyle(PressStyle(scale: 1))
+                            if m.id != items.last?.id { RowSeparator() }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Space.pageList)
+        .task { items = await s.myDocuments(); loaded = true }
     }
 }

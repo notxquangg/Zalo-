@@ -21,19 +21,8 @@ extension Color: RawRepresentable {
     }
 }
 
-// Screens hide the system navigation bar (we draw glass circles instead);
-// this keeps the edge-swipe-back gesture working.
-extension UINavigationController: UIGestureRecognizerDelegate {
-    override open func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
-    }
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        viewControllers.count > 1
-    }
-}
-
 func stamp(_ d: Date) -> String {
+    if d.timeIntervalSince1970 <= 0 { return "" }
     let c = Calendar.current
     if c.isDateInToday(d) { return d.formatted(date: .omitted, time: .shortened) }
     if c.isDateInYesterday(d) { return "Yesterday" }

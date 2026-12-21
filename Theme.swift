@@ -243,7 +243,7 @@ extension View {
     func glassSurface<S: InsettableShape>(_ shape: S, clear: Bool = false, interactive: Bool = false) -> some View {
         if #available(iOS 26, *) {
             let g: Glass = interactive ? .regular.interactive() : .regular
-            self.glassEffect(g, in: shape).litEdge(shape)
+            self.glassEffect(g, in: shape)   // the system draws its own highlight and refraction
         } else {
             self.background {
                 ZStack {
@@ -268,4 +268,13 @@ extension Theme.Size {
 
 extension Theme.Space {
     static let attachGrid: CGFloat = 18
+}
+
+/// Lets neighbouring glass shapes blend and morph like one piece of liquid (iOS 26).
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = Theme.Space.composerGap
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if #available(iOS 26, *) { GlassEffectContainer(spacing: spacing) { content() } } else { content() }
+    }
 }

@@ -37,6 +37,7 @@ struct Msg: Identifiable {
 struct Person: Identifiable, Hashable { let id: String; var name: String; var avatar: URL? }
 struct FriendRequest: Identifiable, Hashable { let id: String; var name: String; var note: String; var avatar: URL? }
 struct StickerItem: Identifiable, Hashable, Codable { let id: Int; let url: String }
+struct ProfileInfo: Equatable { var name = ""; var avatar: URL?; var cover: URL?; var bio = ""; var birthday = "" }
 struct SyncStatus: Equatable { var state = "idle"; var progress = 0; var detail = ""; var error: String? }
 struct Fail: LocalizedError { let errorDescription: String?; init(_ s: String) { errorDescription = s } }
 
@@ -48,6 +49,7 @@ struct Session: Equatable {
     var error: String?
     var resuming = false
     var reason: String?
+    var ownID: String?
 }
 
 @MainActor final class Store: ObservableObject {
@@ -58,6 +60,8 @@ struct Session: Equatable {
     @Published var session = Session()
     @Published var sync = SyncStatus()
     @Published var sending = 0
+    @Published var profiles: [String: ProfileInfo] = [:]   // "me" or a user id
+    @Published var toast: String?
     @Published var error: String?
     var current: Chat?
     private var kinds: [String: String] = [:]
@@ -130,7 +134,7 @@ struct Session: Equatable {
     private func apply(_ j: [String: Any]) {
         session = Session(state: j["state"] as? String ?? "unknown", qr: j["qrImage"] as? String, name: j["ownName"] as? String,
                           avatar: j["ownAvatar"] as? String, error: j["error"] as? String,
-                          resuming: j["resuming"] as? Bool ?? false, reason: j["loggedOutReason"] as? String)
+                          resuming: j["resuming"] as? Bool ?? false, reason: j["loggedOutReason"] as? String, ownID: j["ownId"] as? String)
     }
 
     func refreshStatus() async {
@@ -342,6 +346,62 @@ struct Session: Equatable {
 
     func leaveGroup(_ id: String) async {
         do { try await call("/api/groups/\(enc(id))/leave", method: "POST", body: json(["silent": false])); await loadChats() } catch { fail(error) }
+    }
+
+    // MARK: Profiles, group members and My Documents
+
+    /// Loads a profile from Zalo: description and cover picture. `nil` means yourself.
+    func loadProfile(_ id: String?) async {
+        let path = id.map { "/api/users/\(enc($0))/profile" } ?? "/api/me/profile"
+        guard let j = (try? await call(path)) as? [String: Any] else { return }
+        func link(_ k: String) -> URL? { (j[k] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) } }
+        profiles[id ?? "me"] = ProfileInfo(name: j["name"] as? String ?? "", avatar: link("avatar"), cover: link("cover"),
+                                           bio: j["bio"] as? String ?? "", birthday: j["birthday"] as? String ?? "")
+    }
+
+    /// Changes the description on your Zalo profile.
+    func setBio(_ text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            try await call("/api/me/profile", method: "PUT", body: json(["bio": t]))
+            if var p = profiles["me"] { p.bio = t; profiles["me"] = p }
+            toast = "Description saved to Zalo"
+        } catch { fail(error) }
+    }
+
+    func groupMembers(_ id: String) async -> [Person] {
+        do {
+            let rows = try await call("/api/groups/\(enc(id))/members") as? [[String: Any]] ?? []
+            return rows.compactMap { r in
+                guard let uid = r["id"] as? String else { return nil }
+                let known = friends.first(where: { $0.id == uid })
+                let given = (r["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                return Person(id: uid, name: given ?? known?.name ?? uid, avatar: known?.avatar)
+            }
+        } catch { fail(error); return [] }
+    }
+
+    /// "My Documents" is Zalo's chat with yourself: notes, files and photos only you can see.
+    func myDocuments() async -> [Msg] {
+        guard let me = session.ownID else { return [] }
+        do {
+            let j = try await call("/api/threads/user/\(enc(me))/messages", query: [URLQueryItem(name: "limit", value: "200")]) as? [String: Any]
+            return (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t > $1.t }
+        } catch { fail(error); return [] }
+    }
+
+    func forward(_ m: Msg, fromID: String, fromKind: String, to target: Chat) async {
+        do {
+            let body = json(["to": [["id": target.id, "kind": target.kind]]])
+            try await call("/api/threads/\(fromKind)/\(enc(fromID))/messages/\(enc(m.id))/forward", method: "POST", body: body)
+            await reload(target.id)
+        } catch { fail(error) }
+    }
+
+    func saveToDocuments(_ m: Msg) async {
+        guard let me = session.ownID, let c = current else { error = "Still loading your account. Try again in a moment."; return }
+        await forward(m, fromID: c.id, fromKind: c.kind, to: Chat(id: me, kind: "user", name: "My Documents", last: "", t: Date()))
+        toast = "Saved to My Documents"
     }
 
     // MARK: Sync older messages from the phone

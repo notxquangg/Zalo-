@@ -13,30 +13,27 @@ struct Root: View {
 
     var body: some View {
         let _ = base   // re-evaluate when the server URL changes
-        ZStack {
-            Group {
-                if s.needsLogin {
-                    LoginView()
-                } else {
-                    switch sel {
-                    case 0: ChatsTab(open: open)
-                    case 1: FeedView()
-                    case 2: ContactsView(open: open)
-                    default: ProfileView()
-                    }
+        Group {
+            if s.needsLogin {
+                LoginView()
+            } else {
+                // The system tab bar: on iOS 26 it is the floating Liquid Glass bar, and sliding a finger
+                // across it gives the glass "drop" that follows your touch.
+                TabView(selection: $sel) {
+                    ChatsTab(openChat: $openChat)
+                        .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0)
+                    FeedView()
+                        .tabItem { Label("Newsfeed", systemImage: "newspaper") }.tag(1)
+                    ContactsView(open: open)
+                        .tabItem { Label("Contacts", systemImage: "person.2") }.tag(2)
+                    ProfileView()
+                        .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
                 }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !s.needsLogin { NativeTabBar(sel: $sel) } }
-
-            if let c = openChat, !s.needsLogin {
-                ChatView(chat: c, back: close)
-                    .id(c.id)
-                    .transition(.move(edge: .trailing))
-                    .zIndex(1)
             }
         }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)
         .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
+        .overlay(alignment: .top) { toastView }
         .alert("Something went wrong", isPresented: Binding(get: { s.error != nil }, set: { _ in s.error = nil })) {
         } message: { Text(s.error ?? "") }
         .onChange(of: sel) { _, v in
@@ -51,41 +48,79 @@ struct Root: View {
         .task { await s.live() }
     }
 
+    /// Opens a chat from any tab.
     func open(_ c: Chat) {
-        withAnimation(Theme.Motion.tabSlide) { openChat = c }
+        sel = 0
+        openChat = c
     }
 
-    func close() {
-        s.current = nil
-        withAnimation(Theme.Motion.tabSlide) { openChat = nil }
-        Task { await s.loadChats() }
+    @ViewBuilder var toastView: some View {
+        if let t = s.toast {
+            Text(t)
+                .font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink)
+                .padding(.horizontal, Theme.Space.pillPad)
+                .frame(height: Theme.Size.control)
+                .glassSurface(Capsule())
+                .padding(.top, Theme.Space.labelGap)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .task(id: t) {
+                    try? await Task.sleep(for: .seconds(2))
+                    withAnimation { s.toast = nil }
+                }
+        }
     }
 }
 
 // MARK: - Chats tab
 
 struct ChatsTab: View {
-    let open: (Chat) -> Void
+    @Binding var openChat: Chat?
     @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
     @State var q = ""
     var shown: [Chat] {
-        q.isEmpty ? s.chats : s.chats.filter { local.name($0.id, $0.name).localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+        let all = s.chats.filter { $0.id != s.session.ownID }   // your own chat is the My Documents row
+        return q.isEmpty ? all : all.filter { local.name($0.id, $0.name).localizedCaseInsensitiveContains(q) || $0.name.localizedCaseInsensitiveContains(q) }
+    }
+
+    func openDocuments() {
+        guard let me = s.session.ownID else { s.error = "Still loading your account. Try again in a moment."; return }
+        openChat = Chat(id: me, kind: "user", name: "My Documents", last: "", t: Date())
+    }
+
+    var documentsRow: some View {
+        Button(action: openDocuments) {
+            HStack(spacing: Theme.Space.iconGap) {
+                Image(systemName: "icloud")
+                    .font(.system(size: Theme.Size.glyphTab, weight: .regular))
+                    .foregroundStyle(Theme.Palette.ink)
+                    .frame(width: Theme.Size.avatarRow, height: Theme.Size.avatarRow)
+                    .background(Theme.Palette.well, in: Circle())
+                VStack(alignment: .leading, spacing: Theme.Space.rowTextGap) {
+                    Text("My Documents").font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                    Text("Notes, files and photos only you can see")
+                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).lineLimit(1)
+                }
+                Spacer(minLength: Theme.Space.valueGap)
+            }
+            .padding(.horizontal, Theme.Space.panelPad)
+            .frame(minHeight: Theme.Space.rowTwoLine)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 1))
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                ScreenTitle("Messages")
-                SearchField(text: $q)
-                if shown.isEmpty {
-                    Text(q.isEmpty ? "No conversations yet. Messages from Zalo appear here." : "No matches.")
-                        .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
-                        .padding(.horizontal, Theme.Space.labelInset)
-                } else {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
                     ListPanel {
+                        if q.isEmpty {
+                            documentsRow
+                            if !shown.isEmpty { RowSeparator() }
+                        }
                         ForEach(shown) { c in
-                            Button { open(c) } label: { ChatRow(chat: c) }
+                            Button { openChat = c } label: { ChatRow(chat: c) }
                                 .buttonStyle(PressStyle(scale: 1))
                                 .contextMenu {
                                     Button(c.pinned ? "Unpin" : "Pin", systemImage: c.pinned ? "pin.slash" : "pin") { Task { await s.pin(c) } }
@@ -94,14 +129,21 @@ struct ChatsTab: View {
                             if c.id != shown.last?.id { RowSeparator() }
                         }
                     }
+                    if shown.isEmpty && !q.isEmpty {
+                        Text("No matches.").font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
+                            .padding(.horizontal, Theme.Space.labelInset)
+                    }
                 }
+                .padding(.horizontal, Theme.Space.pageList)
+                .padding(.bottom, Theme.Space.labelGap)
             }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.bottom, Theme.Space.scrollTail)
+            .scrollDismissesKeyboard(.interactively)
+            .refreshable { await s.loadChats() }
+            .background(Backdrop())
+            .navigationTitle("Messages")
+            .searchable(text: $q)
+            .navigationDestination(item: $openChat) { ChatView(chat: $0) }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .refreshable { await s.loadChats() }
-        .background(Backdrop())
     }
 }
 
