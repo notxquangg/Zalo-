@@ -268,7 +268,9 @@ struct Session: Equatable {
 
     func mute(_ c: Chat) async {
         do {
-            try await call(thread(c.id) + "/mute", method: "PUT", body: json(["duration": c.muted ? NSNull() : "forever"]))
+            var duration: Any = "forever"
+            if c.muted { duration = NSNull() }
+            try await call(thread(c.id) + "/mute", method: "PUT", body: json(["duration": duration]))
             await loadChats()
         } catch { fail(error) }
     }
@@ -400,7 +402,9 @@ struct Session: Equatable {
     func react(_ m: Msg, _ key: String?) async {
         guard let c = current else { return }
         do {
-            try await call(thread(c.id) + "/messages/\(enc(m.id))/reaction", method: "PUT", body: json(["reaction": key ?? NSNull()]))
+            var reaction: Any = NSNull()
+            if let key { reaction = key }
+            try await call(thread(c.id) + "/messages/\(enc(m.id))/reaction", method: "PUT", body: json(["reaction": reaction]))
             await open(c, markRead: false)
         } catch { fail(error) }
     }

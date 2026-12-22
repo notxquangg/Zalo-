@@ -33,9 +33,10 @@ fn text(p: *const c_char) -> String {
     }
 }
 
-/// Starts the core (resuming a saved Zalo session in `data_dir`). Returns an opaque handle.
+/// Starts the core (resuming a saved Zalo session in `data_dir`). `read_receipts` false reads without sending "seen".
+/// Returns an opaque handle.
 #[no_mangle]
-pub extern "C" fn zc_start(data_dir: *const c_char) -> *mut c_void {
+pub extern "C" fn zc_start(data_dir: *const c_char, read_receipts: bool) -> *mut c_void {
     let dir = text(data_dir);
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -45,7 +46,7 @@ pub extern "C" fn zc_start(data_dir: *const c_char) -> *mut c_void {
     let core = rt.block_on(async {
         Arc::new(EmbeddedCore::start(EmbeddedConfig {
             data_dir: dir.into(),
-            read_receipts: true,
+            read_receipts,
         }))
     });
     Box::into_raw(Box::new(Handle { rt, core })) as *mut c_void
