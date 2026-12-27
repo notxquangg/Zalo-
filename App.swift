@@ -270,10 +270,8 @@ struct Stickers: View {
         LazyVGrid(columns: cols, spacing: Theme.Space.panelPair) {
             ForEach(items) { st in
                 Button { pick(st) } label: {
-                    AsyncImage(url: URL(string: st.url)) { $0.resizable().scaledToFit() } placeholder: {
-                        ProgressView().tint(Theme.Palette.ink2)
-                    }
-                    .frame(height: 84)
+                    CachedImage(url: URL(string: st.url), maxPixel: 300)
+                        .frame(height: 84)
                 }
                 .buttonStyle(PressStyle())
             }

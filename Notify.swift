@@ -37,13 +37,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
     }
 
-    func remind(title: String, body: String, at date: Date) {
+    func remind(title: String, body: String, at date: Date, id: String = UUID().uuidString) {
         let c = UNMutableNotificationContent()
         c.title = title; c.body = body; c.sound = .default
         let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: trigger))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: trigger))
     }
+
+    /// If the app isn't running when a scheduled message comes due, this banner asks you to open it.
+    func scheduleDue(id: UUID, chat: String, at date: Date) {
+        remind(title: "Scheduled message to \(chat)", body: "Open the app to send it now.", at: date, id: id.uuidString)
+    }
+    func cancel(_ id: UUID) { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id.uuidString]) }
 
     func badge(_ n: Int) { UNUserNotificationCenter.current().setBadgeCount(n) { _ in } }
 

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct LocalPost: Identifiable, Codable, Hashable { var id = UUID(); var text: String; var date: Date; var hasImage = false }
+struct ScheduledMsg: Identifiable, Codable, Hashable { var id = UUID(); var chatID: String; var kind: String; var chatName: String; var text: String; var date: Date }
 struct BankAccount: Identifiable, Codable, Hashable { var id = UUID(); var bank: String; var number: String; var holder: String }
 
 /// Everything that lives only on this iPhone: nicknames, private pictures, descriptions, banners,
@@ -13,7 +14,18 @@ final class Local: ObservableObject {
     @Published var posts: [LocalPost] = Local.load("posts") ?? [] { didSet { Local.save("posts", posts) } }
     @Published var quick: [String] = Local.load("quick") ?? ["On my way", "Call you later", "Thank you!"] { didSet { Local.save("quick", quick) } }
     @Published var banks: [BankAccount] = Local.load("banks") ?? [] { didSet { Local.save("banks", banks) } }
-    @Published var drafts: [String: String] = Local.load("drafts") ?? [:] { didSet { Local.save("drafts", drafts) } }
+    @Published var scheduled: [ScheduledMsg] = Local.load("scheduled") ?? [] { didSet { Local.save("scheduled", scheduled) } }
+    /// Unsent text per chat. Deliberately not @Published: typing must never re-render the message list.
+    var drafts: [String: String] = Local.load("drafts") ?? [:]
+    private var draftSave: Task<Void, Never>?
+    func setDraft(_ id: String, _ text: String) {
+        if text.isEmpty { drafts[id] = nil } else { drafts[id] = text }
+        draftSave?.cancel()
+        draftSave = Task {
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { Local.save("drafts", drafts) }
+        }
+    }
     @Published var rev = 0
 
     private var cache: [String: UIImage] = [:]
@@ -87,7 +99,7 @@ struct Portrait: View {
             if let img = local.picture(id) {
                 Image(uiImage: img).resizable().scaledToFill()
             } else if let url {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { initial }
+                ZStack { initial; CachedImage(url: url, maxPixel: size * 3, fill: true) }
             } else {
                 initial
             }

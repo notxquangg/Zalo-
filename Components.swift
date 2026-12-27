@@ -418,3 +418,15 @@ struct NativeTabBar: View {
         }
     }
 }
+
+/// Like ListPanel, but rows are only built as they scroll into view (long chat lists).
+struct LazyListPanel<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View {
+        GlassPanel(radius: Theme.Radius.panel) {
+            LazyVStack(spacing: 0) { content }
+                .padding(.vertical, Theme.Space.listPanelPad)
+        }
+    }
+}

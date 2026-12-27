@@ -26,7 +26,25 @@ struct Quote: Hashable { let id: String; let from: String; let text: String }
 struct SearchHit: Identifiable { let id: String; let chat: Chat; let message: Msg }
 struct FoundUser: Equatable { let id: String; let name: String; let avatar: URL?; let isFriend: Bool; let requested: Bool }
 
-struct Msg: Identifiable {
+struct PollOption: Identifiable, Hashable { let id: Int; let text: String; let votes: Int; let voted: Bool }
+struct Poll: Identifiable, Equatable {
+    let id: Int
+    var question: String
+    var creator: String
+    var closed: Bool
+    var expired: Bool
+    var allowMultiple: Bool
+    var anonymous: Bool
+    var totalVotes: Int
+    var myVotes: [Int]
+    var canVote: Bool
+    var canAddOptions: Bool
+    var canClose: Bool
+    var options: [PollOption]
+}
+struct ChatLabel: Identifiable, Equatable { let id: Int; var text: String; var color: String; var emoji: String; var threads: Set<String> }   // threads are "kind:id"
+
+struct Msg: Identifiable, Equatable {
     let id: String
     let out: Bool
     let text: String
@@ -43,6 +61,10 @@ struct Msg: Identifiable {
     var otp: String? = nil    // a one-time code Zalo spotted in the message
     var recalled = false
     var thumb: URL? = nil     // still frame for videos
+    var pollID: Int? = nil
+    var seenBy: [String] = []   // group: user ids that have seen your message
+    var seenCount = 0
+    var aspect: CGFloat? = nil  // width / height of a picture, so the row has the right size before it loads
 }
 
 struct Person: Identifiable, Hashable { let id: String; var name: String; var avatar: URL? }
@@ -69,7 +91,12 @@ struct Session: Equatable {
     @Published var friends: [Person] = []
     @Published var requests: [FriendRequest] = []
     @Published var sentRequests: [FriendRequest] = []
-    @Published var typing: [String: Date] = [:]
+    @Published var typing: [String: [String: Date]] = [:]   // chat → who is typing → when
+    private var typistNames: [String: String] = [:]
+    @Published var polls: [Int: Poll] = [:]
+    @Published var labels: [ChatLabel] = []
+    private var labelsRaw: [[String: Any]] = []
+    private var labelsVersion: Int?
     @Published var session = Session()
     @Published var sync = SyncStatus()
     @Published var sending = 0
@@ -157,7 +184,39 @@ struct Session: Equatable {
 
     func boot() async {
         await refreshStatus()
-        if !needsLogin { await loadChats() }
+        if !needsLogin { await loadChats(); await loadAliases() }
+    }
+
+    /// Coming back to the app: restart the live connection so anything missed is delivered right away.
+    func comeBack() async {
+        guard !needsLogin else { return }
+        _ = try? await call("/api/reconnect", method: "POST")
+        try? await Task.sleep(for: .seconds(1))
+        await refreshSoon()
+    }
+
+    // MARK: Zalo nicknames and My Documents
+
+    /// The nicknames you set in Zalo. They replace the contact's own name everywhere in the app.
+    func loadAliases() async {
+        guard let j = (try? await call("/api/friends/aliases")) as? [String: String] else { return }
+        if Local.shared.nicknames != j { Local.shared.nicknames = j }
+    }
+
+    func setAlias(_ id: String, _ text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            if t.isEmpty { try await call("/api/friends/\(enc(id))/alias", method: "DELETE") }
+            else { try await call("/api/friends/\(enc(id))/alias", method: "PUT", body: json(["alias": t])) }
+            await loadAliases()
+        } catch { fail(error) }
+    }
+
+    /// Pulls My Documents from Zalo's cloud into the app.
+    func syncDocuments() async {
+        guard session.ownID != nil else { return }
+        do { try await call("/api/documents/sync", method: "POST") }
+        catch { toast = "Couldn't sync My Documents: " + error.localizedDescription }
     }
 
     /// Starts a QR login and follows it until Zalo confirms (about five minutes at most).
@@ -189,6 +248,8 @@ struct Session: Equatable {
         let visual = ["photo", "sticker", "gif"].contains(kind ?? "") && url != nil
         if text.isEmpty && !visual && kind != "voice" { text = "[\(kind ?? "message")]" }
         if kind == "voice" { text = "Voice message" }
+        let pw = (a?["width"] as? NSNumber)?.doubleValue ?? 0, ph = (a?["height"] as? NSNumber)?.doubleValue ?? 0
+        let aspect: CGFloat? = pw > 0 && ph > 0 ? CGFloat(pw / ph) : nil
         let recalled = m["recalled"] as? Bool ?? false
         if recalled { text = "This message was recalled" }
         let quote = (m["quote"] as? [String: Any]).map {
@@ -203,7 +264,9 @@ struct Session: Equatable {
                    from: m["fromName"] as? String ?? "", fromID: m["fromId"] as? String ?? "",
                    duration: Int((a?["duration"] as? Double) ?? 0), quote: quote, reactions: reactions,
                    status: m["status"] as? String ?? "", otp: m["otp"] as? String, recalled: recalled,
-                   thumb: (a?["thumb"] as? String).flatMap(URL.init(string:)))
+                   thumb: (a?["thumb"] as? String).flatMap(URL.init(string:)),
+                   pollID: ((a?["poll"] as? [String: Any])?["pollId"] as? NSNumber)?.intValue,
+                   seenBy: m["seenBy"] as? [String] ?? [], seenCount: m["seenCount"] as? Int ?? 0, aspect: aspect)
     }
 
     func loadChats() async {
@@ -226,7 +289,7 @@ struct Session: Equatable {
             }
             list.sort { ($0.pinned ? 1 : 0, $0.t) > ($1.pinned ? 1 : 0, $1.t) }
             notify(list)
-            chats = list
+            if list != chats { chats = list }
         } catch { fail(error) }
     }
 
@@ -252,8 +315,9 @@ struct Session: Equatable {
             let fresh = (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t < $1.t }
             // keep not-yet-confirmed messages visible until Zalo returns them
             let waiting = msgs.filter { m in m.pending && !fresh.contains { f in f.out && f.text == m.text && abs(f.t.timeIntervalSince(m.t)) < 120 } }
-            msgs = fresh + waiting
-            if markRead { try await call(thread(c.id) + "/read", method: "POST") }
+            let merged = fresh + waiting
+            if merged != msgs { msgs = merged }   // don't re-render anything when nothing changed
+            if markRead, c.id != session.ownID { try await call(thread(c.id) + "/read", method: "POST") }
         } catch { fail(error) }
     }
 
@@ -440,12 +504,21 @@ struct Session: Equatable {
         }
     }
 
-    func isTyping(_ id: String) -> Bool { typing[id] != nil }
+    func isTyping(_ id: String) -> Bool { !(typing[id] ?? [:]).isEmpty }
+    /// Names of the people typing in a chat right now (your own nicknames for them, if you set any).
+    func typists(_ id: String) -> [String] {
+        (typing[id] ?? [:]).keys.map { Local.shared.name($0, typistNames[$0] ?? "Someone") }.sorted()
+    }
+    private func expireTyping(_ chat: String, _ uid: String) {
+        guard let t = typing[chat]?[uid], Date().timeIntervalSince(t) > 5.5 else { return }
+        typing[chat]?[uid] = nil
+        if typing[chat]?.isEmpty == true { typing[chat] = nil }
+    }
     private var lastTypingSent = Date.distantPast
 
     /// Tells the other person you're typing (at most every 4 seconds).
     func sendTyping(_ id: String) async {
-        guard UserDefaults.standard.object(forKey: "sendTyping") as? Bool ?? true,
+        guard id != session.ownID, UserDefaults.standard.object(forKey: "sendTyping") as? Bool ?? true,
               Date().timeIntervalSince(lastTypingSent) > 4 else { return }
         lastTypingSent = Date()
         _ = try? await call(thread(id) + "/typing", method: "POST")
@@ -455,10 +528,11 @@ struct Session: Equatable {
     func handle(event json: String) async {
         if let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
            (o["type"] as? String) == "typing" {
-            if let tid = o["threadId"] as? String, (o["uid"] as? String) != session.ownID {
-                typing[tid] = Date()
+            if let tid = o["threadId"] as? String, let uid = o["uid"] as? String, uid != session.ownID {
+                if let n = o["name"] as? String, !n.isEmpty { typistNames[uid] = n }
+                typing[tid, default: [:]][uid] = Date()
                 try? await Task.sleep(for: .seconds(6))
-                if let t = typing[tid], Date().timeIntervalSince(t) > 5.5 { typing[tid] = nil }
+                expireTyping(tid, uid)
             }
             return
         }
@@ -494,6 +568,123 @@ struct Session: Equatable {
                  URLQueryItem(name: "height", value: "\(v.height)")]
         do { try await call(thread(id) + "/attachments", query: q, method: "POST", body: body, type: "application/octet-stream"); await reload(id) }
         catch { fail(error) }
+    }
+
+    // MARK: Polls
+
+    private static func poll(_ j: [String: Any]) -> Poll? {
+        guard let id = (j["pollId"] as? NSNumber)?.intValue else { return nil }
+        let options = (j["options"] as? [[String: Any]] ?? []).compactMap { o -> PollOption? in
+            guard let oid = (o["id"] as? NSNumber)?.intValue else { return nil }
+            return PollOption(id: oid, text: o["text"] as? String ?? "", votes: o["votes"] as? Int ?? 0, voted: o["voted"] as? Bool ?? false)
+        }
+        return Poll(id: id, question: j["question"] as? String ?? "", creator: j["creatorName"] as? String ?? "",
+                    closed: j["closed"] as? Bool ?? false, expired: j["expired"] as? Bool ?? false,
+                    allowMultiple: j["allowMultiple"] as? Bool ?? false, anonymous: j["anonymous"] as? Bool ?? false,
+                    totalVotes: j["totalVotes"] as? Int ?? 0,
+                    myVotes: (j["myVotes"] as? [NSNumber] ?? []).map(\.intValue),
+                    canVote: j["canVote"] as? Bool ?? true, canAddOptions: j["canAddOptions"] as? Bool ?? false,
+                    canClose: j["canClose"] as? Bool ?? false, options: options)
+    }
+
+    private func store(poll j: Any?) -> Bool {
+        guard let j = j as? [String: Any], let p = Self.poll(j) else { return false }
+        polls[p.id] = p
+        return true
+    }
+
+    func loadPoll(_ id: Int) async { _ = store(poll: try? await call("/api/polls/\(id)")) }
+
+    func vote(_ id: Int, _ options: [Int]) async {
+        do {
+            let r = try await call("/api/polls/\(id)/vote", method: "POST", body: json(["optionIds": options]))
+            if !store(poll: r) { await loadPoll(id) }
+        } catch { fail(error) }
+    }
+
+    func addPollOptions(_ id: Int, _ texts: [String]) async {
+        do { let r = try await call("/api/polls/\(id)/options", method: "POST", body: json(["options": texts])); if !store(poll: r) { await loadPoll(id) } }
+        catch { fail(error) }
+    }
+
+    func lockPoll(_ id: Int) async {
+        do { let r = try await call("/api/polls/\(id)/lock", method: "POST"); if !store(poll: r) { await loadPoll(id) } } catch { fail(error) }
+    }
+
+    func createPoll(group: String, question: String, options: [String], multiple: Bool, addOptions: Bool,
+                    anonymous: Bool, hideResults: Bool, expires: Date?) async -> Bool {
+        var body: [String: Any] = ["question": question, "options": options, "allowMultiple": multiple,
+                                   "allowAddOptions": addOptions, "anonymous": anonymous, "hideVotePreview": hideResults]
+        if let expires { body["expiresAt"] = Int(expires.timeIntervalSince1970 * 1000) }
+        do {
+            _ = try await call("/api/groups/\(enc(group))/polls", method: "POST", body: json(body))
+            await reload(group)
+            return true
+        } catch { fail(error); return false }
+    }
+
+    // MARK: Labels
+
+    private func apply(labels j: [String: Any]?) {
+        guard let j else { return }
+        labelsVersion = (j["version"] as? NSNumber)?.intValue ?? labelsVersion
+        labelsRaw = j["labels"] as? [[String: Any]] ?? []
+        labels = labelsRaw.map { l in
+            let keys = (l["threads"] as? [[String: Any]] ?? []).compactMap { t -> String? in
+                guard let k = t["kind"] as? String, let i = t["id"] as? String else { return nil }
+                return "\(k):\(i)"
+            }
+            return ChatLabel(id: (l["id"] as? NSNumber)?.intValue ?? 0, text: l["text"] as? String ?? "",
+                             color: l["color"] as? String ?? "", emoji: l["emoji"] as? String ?? "", threads: Set(keys))
+        }
+    }
+
+    func loadLabels() async { apply(labels: (try? await call("/api/labels")) as? [String: Any]) }
+
+    private func saveLabels(_ raw: [[String: Any]]) async {
+        var body: [String: Any] = ["labels": raw]
+        if let v = labelsVersion { body["version"] = v }
+        do { apply(labels: try await call("/api/labels", method: "PUT", body: json(body)) as? [String: Any]) } catch { fail(error); await loadLabels() }
+    }
+
+    func addLabel(_ text: String) async {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        await saveLabels(labelsRaw + [["id": 0, "text": t, "color": "#0068FF", "emoji": "", "threads": [[String: Any]]()]])
+    }
+
+    func deleteLabel(_ id: Int) async {
+        await saveLabels(labelsRaw.filter { ($0["id"] as? NSNumber)?.intValue != id })
+    }
+
+    func toggleLabel(_ id: Int, on chat: Chat) async {
+        var raw = labelsRaw
+        guard let i = raw.firstIndex(where: { ($0["id"] as? NSNumber)?.intValue == id }) else { return }
+        var threads = raw[i]["threads"] as? [[String: Any]] ?? []
+        if let k = threads.firstIndex(where: { ($0["id"] as? String) == chat.id && ($0["kind"] as? String) == chat.kind }) {
+            threads.remove(at: k)
+        } else {
+            threads.append(["kind": chat.kind, "id": chat.id])
+        }
+        raw[i]["threads"] = threads
+        await saveLabels(raw)
+    }
+
+    // MARK: Scheduled messages
+
+    /// Sends anything that has come due. Runs while the app is open (or kept alive in the background).
+    func runScheduled() async {
+        while !Task.isCancelled {
+            if !needsLogin {
+                for item in Local.shared.scheduled where item.date <= Date() {
+                    kinds[item.chatID] = item.kind
+                    Local.shared.scheduled.removeAll { $0.id == item.id }
+                    Notifier.shared.cancel(item.id)
+                    await text(item.chatID, item.text)
+                }
+            }
+            try? await Task.sleep(for: .seconds(10))
+        }
     }
 
     // MARK: Profiles, group members and My Documents

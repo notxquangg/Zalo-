@@ -4,6 +4,8 @@ struct Root: View {
     @StateObject var s = Store()
     @State var sel = 0
     @State var openChat: Chat?
+    @State var leftAt = Date()
+    @Environment(\.scenePhase) var phase
     @AppStorage("base") var base = ""
     @AppStorage("fontDesign") var design = "default"
     @AppStorage("fontScale") var fontScale = 3
@@ -41,11 +43,17 @@ struct Root: View {
             if v == 2 { Task { await s.loadContacts() } }
         }
         .onChange(of: s.session.state) { _, st in
-            if st == "ready" { Task { await s.loadChats(); await Notifier.shared.ask() } }
+            if st == "ready" { Task { await s.loadChats(); await s.loadLabels(); await s.loadAliases(); await Notifier.shared.ask() } }
+        }
+        .onChange(of: phase) { _, p in
+            if p == .background { leftAt = Date() }
+            // Back from the background: restart the live connection so missed messages arrive straight away.
+            if p == .active, Date().timeIntervalSince(leftAt) > 3 { Task { await s.comeBack() } }
         }
         .task { await s.boot() }
         .task { KeepAlive.shared.set(UserDefaults.standard.bool(forKey: "keepAlive")) }
         .task { await s.live() }
+        .task { await s.runScheduled() }
     }
 
     /// Opens a chat from any tab.
@@ -79,10 +87,24 @@ struct ChatsTab: View {
     @ObservedObject var local = Local.shared
     @State var q = ""
     @State var newChat = false
+    @State var labelFilter: Int?
+    @State var newLabel = false
+    @State var newLabelText = ""
+    @State var manageLabels = false
     @State var hits: [SearchHit] = []
     var shown: [Chat] {
-        let all = s.chats.filter { $0.id != s.session.ownID }   // your own chat is the My Documents row
+        var all = s.chats.filter { $0.id != s.session.ownID }   // your own chat is the My Documents row
+        if let f = labelFilter, let l = s.labels.first(where: { $0.id == f }) { all = all.filter { l.threads.contains("\($0.kind):\($0.id)") } }
         return q.isEmpty ? all : all.filter { local.name($0.id, $0.name).localizedStandardContains(q) || $0.name.localizedStandardContains(q) }
+    }
+
+    func chip(_ title: String, on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(Theme.Typo.label).foregroundStyle(on ? Theme.Palette.onGlow : Theme.Palette.ink)
+                .padding(.horizontal, Theme.Space.pillPad).frame(height: Theme.Size.chip + 8)
+                .background { Capsule().fill(on ? Theme.Palette.glow : Theme.Palette.glass) }
+        }
+        .buttonStyle(.plain)
     }
 
     func openDocuments() {
@@ -116,7 +138,17 @@ struct ChatsTab: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
-                    ListPanel {
+                    if !s.labels.isEmpty && q.isEmpty {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: Theme.Space.chipGap) {
+                                chip("All", on: labelFilter == nil) { labelFilter = nil }
+                                ForEach(s.labels) { l in
+                                    chip((l.emoji.isEmpty ? "" : l.emoji + " ") + l.text, on: labelFilter == l.id) { labelFilter = l.id }
+                                }
+                            }
+                        }
+                    }
+                    LazyListPanel {
                         if q.isEmpty {
                             documentsRow
                             if !shown.isEmpty { RowSeparator() }
@@ -128,6 +160,13 @@ struct ChatsTab: View {
                                     Button(c.pinned ? "Unpin" : "Pin", systemImage: c.pinned ? "pin.slash" : "pin") { Task { await s.pin(c) } }
                                     Button(c.muted ? "Unmute" : "Mute", systemImage: c.muted ? "bell" : "bell.slash") { Task { await s.mute(c) } }
                                     Button("Mark as unread", systemImage: "circle.fill") { Task { await s.markUnread(c) } }
+                                    if !s.labels.isEmpty {
+                                        Menu("Labels", systemImage: "tag") {
+                                            ForEach(s.labels) { l in
+                                                Button((l.threads.contains("\(c.kind):\(c.id)") ? "✓ " : "") + l.text) { Task { await s.toggleLabel(l.id, on: c) } }
+                                            }
+                                        }
+                                    }
                                     Button("Delete conversation", systemImage: "trash", role: .destructive) { Task { await s.deleteChat(c) } }
                                 }
                             if c.id != shown.last?.id { RowSeparator() }
@@ -164,6 +203,12 @@ struct ChatsTab: View {
                 if !Task.isCancelled { hits = await s.search(q) }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("New label", systemImage: "tag") { newLabel = true }
+                        if !s.labels.isEmpty { Button("Manage labels", systemImage: "slider.horizontal.3") { manageLabels = true } }
+                    } label: { Image(systemName: "tag") }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { newChat = true } label: { Image(systemName: "square.and.pencil") }.accessibilityLabel("New chat")
                 }
@@ -172,7 +217,39 @@ struct ChatsTab: View {
                 TargetPicker(title: "New chat", includeFriends: true) { c in openChat = c }.presentationBackground(.regularMaterial)
             }
             .navigationDestination(item: $openChat) { ChatView(chat: $0) }
+            .task { await s.loadLabels() }
+            .alert("New label", isPresented: $newLabel) {
+                TextField("Name", text: $newLabelText)
+                Button("Create") { let t = newLabelText; newLabelText = ""; Task { await s.addLabel(t) } }
+                Button("Cancel", role: .cancel) { newLabelText = "" }
+            }
         }
+        .sheet(isPresented: $manageLabels) { LabelsSheet().presentationBackground(.regularMaterial) }
+    }
+}
+
+/// Rename-free label manager: see your labels and delete the ones you don't want.
+struct LabelsSheet: View {
+    @EnvironmentObject var s: Store
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("Labels")
+            ScrollView {
+                ListPanel {
+                    ForEach(s.labels) { l in
+                        Row(title: (l.emoji.isEmpty ? "" : l.emoji + " ") + l.text, sub: "\(l.threads.count) chats") { RowGlyph(symbol: "tag") } trailing: {
+                            Button { Task { await s.deleteLabel(l.id) } } label: {
+                                Image(systemName: "minus.circle").foregroundStyle(Theme.Palette.ink3)
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("Delete label")
+                        }
+                        if l.id != s.labels.last?.id { RowSeparator() }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, Theme.Space.pageList)
     }
 }
 

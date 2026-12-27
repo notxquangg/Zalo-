@@ -1,5 +1,37 @@
+diff --git a/rust/Cargo.lock b/rust/Cargo.lock
+index e3db291..02c79a5 100644
+--- a/rust/Cargo.lock
++++ b/rust/Cargo.lock
+@@ -2362,6 +2362,15 @@ dependencies = [
+  "zalo-server",
+ ]
+ 
++[[package]]
++name = "zalo-ios"
++version = "0.1.0"
++dependencies = [
++ "serde_json",
++ "tokio",
++ "zalo-server",
++]
++
+ [[package]]
+ name = "zalo-media"
+ version = "0.1.0"
+diff --git a/rust/Cargo.toml b/rust/Cargo.toml
+index 018bfe1..f0778d7 100644
+--- a/rust/Cargo.toml
++++ b/rust/Cargo.toml
+@@ -6,6 +6,7 @@ members = [
+     "zalo-server",
+     "zalo-cli",
+     "zalo-android",
++    "zalo-ios",
+ ]
+ 
+ [workspace.package]
 diff --git a/rust/zalo-proto/src/api/friends.rs b/rust/zalo-proto/src/api/friends.rs
-index cdabf1d..d2ef678 100644
+index cdabf1d..1c63dcf 100644
 --- a/rust/zalo-proto/src/api/friends.rs
 +++ b/rust/zalo-proto/src/api/friends.rs
 @@ -75,6 +75,21 @@ impl ZaloClient {
@@ -24,23 +56,112 @@ index cdabf1d..d2ef678 100644
      /// Fetches last online status for a user (`GET /api/social/profile/lastOnline`).
      pub async fn last_online(&self, uid: &str) -> Result<Value> {
          let base = self.require_service("profile")?;
+@@ -224,6 +239,15 @@ impl ZaloClient {
+             .await
+     }
+ 
++    /// Lists the nicknames you gave friends (`GET /api/alias/list` on the `alias` service).
++    pub async fn get_alias_list(&self, count: u32, page: u32) -> Result<Value> {
++        let base = self.require_service("alias")?;
++        let params = json!({ "page": page, "count": count, "imei": self.ctx.imei });
++        self.http
++            .get_encrypted(&self.ctx, &format!("{base}/api/alias/list"), &params, &[])
++            .await
++    }
++
+     /// Removes a friend's alias/nickname (`GET /api/alias/remove` on `alias` service).
+     pub async fn remove_friend_alias(&self, friend_id: &str) -> Result<Value> {
+         let base = self.require_service("alias")?;
+diff --git a/rust/zalo-proto/src/api/messaging.rs b/rust/zalo-proto/src/api/messaging.rs
+index f72f81f..df61f8c 100644
+--- a/rust/zalo-proto/src/api/messaging.rs
++++ b/rust/zalo-proto/src/api/messaging.rs
+@@ -1645,6 +1645,48 @@ impl ZaloClient {
+         }
+         Ok(data)
+     }
++
++    /// Fetches My Documents (your chat with yourself) from Zalo's cloud message service
++    /// (`GET /api/cm/getrecentv2` / `getoldv2`). `last_msg_id` is the cursor for older pages.
++    pub async fn get_cloud_messages(&self, last_msg_id: Option<&str>, is_old: bool) -> Result<Value> {
++        let base = self.require_service("group_cloud_message")?;
++        let own_id = self.ctx.uid.clone();
++        let params = json!({
++            "groupId": own_id,
++            "globalMsgId": last_msg_id.unwrap_or("0"),
++            "count": 50,
++            "msgIds": Vec::<String>::new(),
++            "imei": self.ctx.imei,
++            "isOA": 1,
++            "src": if last_msg_id.is_some() { 3 } else { 1 },
++        });
++        let path = if is_old { "getoldv2" } else { "getrecentv2" };
++        let raw = self
++            .http
++            .get_encrypted(&self.ctx, &format!("{base}/api/cm/{path}"), &params, &[("nretry", "0")])
++            .await?;
++        let mut data = match raw {
++            Value::String(s) => serde_json::from_str::<Value>(&s)?,
++            other => other,
++        };
++        if let Some(arr) = data.get_mut("groupMsgs").and_then(|v| v.as_array_mut()) {
++            for item in arr.iter_mut() {
++                if let Some(obj) = item.as_object_mut() {
++                    if obj.get("uidFrom").map(val_to_str).unwrap_or_default() == "0" {
++                        obj.insert("uidFrom".to_string(), Value::String(own_id.clone()));
++                    }
++                    let wrapped = json!({
++                        "type": ThreadType::User as u8,
++                        "threadId": own_id,
++                        "isSelf": true,
++                        "data": Value::Object(obj.clone()),
++                    });
++                    *item = wrapped;
++                }
++            }
++        }
++        Ok(data)
++    }
+ }
+ 
+ fn val_to_str(v: &Value) -> String {
 diff --git a/rust/zalo-server/src/api.rs b/rust/zalo-server/src/api.rs
-index dddbec4..9e1472f 100644
+index dddbec4..5ebd631 100644
 --- a/rust/zalo-server/src/api.rs
 +++ b/rust/zalo-server/src/api.rs
-@@ -82,6 +82,7 @@ macro_rules! with_api_methods {
+@@ -82,6 +82,9 @@ macro_rules! with_api_methods {
              // friends
              get_all_friends(count: Option<u32>, page: Option<u32>, avatar_size: Option<AvatarSize>) -> Value;
              get_user_info(user_ids: &'a [String], avatar_size: Option<AvatarSize>) -> Value;
 +            update_profile_bio(status: &'a str) -> Value;
++            get_alias_list(count: u32, page: u32) -> Value;
++            get_cloud_messages(last_msg_id: Option<&'a str>, is_old: bool) -> Value;
              last_online(uid: &'a str) -> Value;
              find_user(phone_number: &'a str, avatar_size: Option<AvatarSize>) -> Value;
              get_friend_recommendations() -> Value;
 diff --git a/rust/zalo-server/src/dispatch.rs b/rust/zalo-server/src/dispatch.rs
-index 7d6a98c..11eb7e5 100644
+index 7d6a98c..f3d6f5c 100644
 --- a/rust/zalo-server/src/dispatch.rs
 +++ b/rust/zalo-server/src/dispatch.rs
-@@ -462,6 +462,15 @@ async fn dispatch_parsed_inner(
+@@ -443,6 +443,17 @@ async fn dispatch_parsed_inner(
+             "GET" => Ok(json_response(200, &state.session.friends())),
+             _ => Ok(empty_response(405)),
+         },
++        ["api", "friends", "aliases"] => match method {
++            "GET" => Ok(json_response(200, &state.session.alias_map().await?)),
++            _ => Ok(empty_response(405)),
++        },
++        ["api", "documents", "sync"] => match method {
++            "POST" => {
++                state.session.sync_documents().await?;
++                Ok(empty_response(204))
++            }
++            _ => Ok(empty_response(405)),
++        },
+         ["api", "friends", user_id] => match method {
+             "DELETE" => {
+                 state.session.remove_friend(user_id).await?;
+@@ -462,6 +473,15 @@ async fn dispatch_parsed_inner(
              "GET" => handle_get_find_user(state, query).await,
              _ => Ok(empty_response(405)),
          },
@@ -56,7 +177,7 @@ index 7d6a98c..11eb7e5 100644
          ["api", "users", user_id, "block"] => match method {
              "POST" => {
                  state.session.block_user(user_id).await?;
-@@ -533,6 +542,7 @@ async fn dispatch_parsed_inner(
+@@ -533,6 +553,7 @@ async fn dispatch_parsed_inner(
              _ => Ok(empty_response(405)),
          },
          ["api", "groups", id, "members"] => match method {
@@ -64,7 +185,7 @@ index 7d6a98c..11eb7e5 100644
              "POST" => handle_post_add_group_members(state, id, &body).await,
              _ => Ok(empty_response(405)),
          },
-@@ -1164,6 +1174,16 @@ async fn handle_put_friend_alias(
+@@ -1164,6 +1185,16 @@ async fn handle_put_friend_alias(
      Ok(empty_response(204))
  }
  
@@ -82,10 +203,78 @@ index 7d6a98c..11eb7e5 100644
      state: &AppState,
      query: &HashMap<String, String>,
 diff --git a/rust/zalo-server/src/session.rs b/rust/zalo-server/src/session.rs
-index 6d0fa79..3438b6e 100644
+index 6d0fa79..4f04f72 100644
 --- a/rust/zalo-server/src/session.rs
 +++ b/rust/zalo-server/src/session.rs
-@@ -3889,6 +3889,47 @@ impl ZaloSession {
+@@ -2725,6 +2725,67 @@ impl ZaloSession {
+         Ok(())
+     }
+ 
++    /// The nicknames you set in Zalo, as `{ userId: alias }`.
++    pub async fn alias_map(&self) -> Result<Value, HttpError> {
++        let client = self.api()?;
++        let mut out = serde_json::Map::new();
++        for page in 1..=20u32 {
++            let res = client.get_alias_list(100, page).await.map_err(proto_to_http_error)?;
++            let data = match res {
++                Value::String(s) => serde_json::from_str::<Value>(&s).unwrap_or(Value::Null),
++                other => other,
++            };
++            let items = data.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default();
++            let n = items.len();
++            for it in items {
++                let id = it.get("userId").map(val_to_string).unwrap_or_default();
++                let alias = it.get("alias").map(val_to_string).unwrap_or_default();
++                if !id.is_empty() && !alias.is_empty() {
++                    out.insert(id, Value::String(alias));
++                }
++            }
++            if n < 100 {
++                break;
++            }
++        }
++        Ok(Value::Object(out))
++    }
++
++    /// Loads My Documents (your cloud chat with yourself) from Zalo into the local store.
++    pub async fn sync_documents(self: &Arc<Self>) -> Result<(), HttpError> {
++        let own = self.own_id().ok_or_else(|| HttpError::bad_request("Not logged in"))?;
++        let client = self.api()?;
++        let generation = self.inner.read().map(|s| s.generation).unwrap_or(0);
++        let mut cursor: Option<String> = None;
++        let mut is_old = false;
++        for _ in 0..6 {
++            let res = client
++                .get_cloud_messages(cursor.as_deref(), is_old)
++                .await
++                .map_err(proto_to_http_error)?;
++            let arr = res.get("groupMsgs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
++            if arr.is_empty() {
++                break;
++            }
++            let raws: Vec<RawWsMessage> = arr
++                .into_iter()
++                .map(|item| {
++                    let data = item.get("data").cloned().unwrap_or(item);
++                    RawWsMessage { thread_type: ThreadType::User, thread_id: own.clone(), is_self: true, data }
++                })
++                .collect();
++            self.ingest_batch(raws, true, generation, |_| {});
++            let has_more = res.get("hasMore").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
++            is_old = res.get("isOld").and_then(|v| v.as_i64()).unwrap_or(0) == 1;
++            cursor = res.get("lastMsgId").map(val_to_string).filter(|s| !s.is_empty());
++            if !has_more || cursor.is_none() {
++                break;
++            }
++        }
++        self.broadcast_event(json!({ "type": "threads" }));
++        Ok(())
++    }
++
+     pub fn search_messages(&self, query: &str, limit: Option<usize>) -> Vec<MessageSearchHit> {
+         self.store.search_messages(query, limit)
+     }
+@@ -3889,6 +3950,47 @@ impl ZaloSession {
          })
      }
  
@@ -133,3 +322,29 @@ index 6d0fa79..3438b6e 100644
      pub async fn set_friend_alias(&self, user_id: &str, alias: &str) -> Result<(), HttpError> {
          let trimmed: String = alias.trim().chars().take(MAX_ALIAS_LENGTH).collect();
          if trimmed.is_empty() {
+diff --git a/rust/zalo-server/src/store.rs b/rust/zalo-server/src/store.rs
+index dac1cc6..3871d82 100644
+--- a/rust/zalo-server/src/store.rs
++++ b/rust/zalo-server/src/store.rs
+@@ -1676,6 +1676,7 @@ pub fn to_public_message(m: &StoredMessage, own_id: Option<&str>) -> ChatMessage
+         mentions_me,
+         status,
+         seen_count,
++        seen_by: if m.is_self && m.thread_kind == ThreadKind::Group { m.seen_by.clone() } else { None },
+         otp,
+     }
+ }
+diff --git a/rust/zalo-server/src/types.rs b/rust/zalo-server/src/types.rs
+index 3cd13ce..6e3a40a 100644
+--- a/rust/zalo-server/src/types.rs
++++ b/rust/zalo-server/src/types.rs
+@@ -663,6 +663,9 @@ pub struct ChatMessage {
+     /// Group chats only: how many members have seen it.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub seen_count: Option<usize>,
++    /// For your own group messages: the user ids that have seen it.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub seen_by: Option<Vec<String>>,
+     /// One-time code (4-8 digits) found in an incoming message: the card's code, or one detected in
+     /// the plain text. Computed when the message is served; the API and notifications carry it.
+     #[serde(default, skip_serializing_if = "Option::is_none")]

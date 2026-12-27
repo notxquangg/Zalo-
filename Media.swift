@@ -152,3 +152,56 @@ struct TargetPicker: View {
         .task { if includeFriends && s.friends.isEmpty { await s.loadContacts() } }
     }
 }
+
+// MARK: - Image cache
+
+/// Decoded, downsampled pictures kept in memory, so scrolling never waits on the network or a big decode.
+final class ImageStore {
+    static let shared = ImageStore()
+    private let cache = NSCache<NSURL, UIImage>()
+    init() { cache.countLimit = 400 }
+
+    func image(_ url: URL) -> UIImage? { cache.object(forKey: url as NSURL) }
+
+    func load(_ url: URL, maxPixel: CGFloat) async -> UIImage? {
+        if let hit = image(url) { return hit }
+        guard let (data, _) = try? await URLSession.shared.data(from: url) else { return nil }
+        let img = await Task.detached(priority: .utility) { ImageStore.downsample(data, maxPixel) }.value
+        if let img { cache.setObject(img, forKey: url as NSURL) }
+        return img
+    }
+
+    nonisolated static func downsample(_ data: Data, _ maxPixel: CGFloat) -> UIImage? {
+        let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                     kCGImageSourceCreateThumbnailWithTransform: true,
+                                     kCGImageSourceShouldCacheImmediately: true,
+                                     kCGImageSourceThumbnailMaxPixelSize: maxPixel]
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+/// A cached picture. Shows nothing until it arrives; put a placeholder behind it.
+struct CachedImage: View {
+    let url: URL?
+    var maxPixel: CGFloat = 600
+    var fill = false
+    @State private var image: UIImage?
+
+    init(url: URL?, maxPixel: CGFloat = 600, fill: Bool = false) {
+        self.url = url; self.maxPixel = maxPixel; self.fill = fill
+        _image = State(initialValue: url.flatMap { ImageStore.shared.image($0) })
+    }
+
+    var body: some View {
+        Group {
+            if let image { Image(uiImage: image).resizable().aspectRatio(contentMode: fill ? .fill : .fit) }
+            else { Color.clear }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if image == nil { image = await ImageStore.shared.load(url, maxPixel: maxPixel) }
+        }
+    }
+}

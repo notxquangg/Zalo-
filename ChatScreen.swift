@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 import PhotosUI
 import PencilKit
 import Vision
@@ -62,170 +63,6 @@ final class VoicePlayer: ObservableObject {
         if let o = observer { NotificationCenter.default.removeObserver(o) }
         observer = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             self?.playing = nil
-        }
-    }
-}
-
-// MARK: - Bubble
-
-struct Bubble: View {
-    let m: Msg
-    let tail: Bool
-    var showName = false
-    var reply: (Msg) -> Void = { _ in }
-    var forward: (Msg) -> Void = { _ in }
-    @ObservedObject var local = Local.shared
-    @ObservedObject var voice = VoicePlayer.shared
-    @EnvironmentObject var s: Store
-    @State var viewer: Viewable?
-
-    static let quickReactions: [(key: String, emoji: String)] =
-        [("heart", "❤️"), ("like", "👍"), ("haha", "😆"), ("wow", "😮"), ("cry", "😭"), ("angry", "😡")]
-
-    var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.tile,
-                               bottomLeadingRadius: !m.out && tail ? Theme.Radius.ribbon : Theme.Radius.tile,
-                               bottomTrailingRadius: m.out && tail ? Theme.Radius.ribbon : Theme.Radius.tile,
-                               topTrailingRadius: Theme.Radius.tile, style: .continuous)
-    }
-    var isImage: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
-    var duration: String { let s = max(m.duration / 1000, 1); return "\(s / 60):" + String(format: "%02d", s % 60) }
-
-    /// Incoming: white glass with the lit rim. Outgoing: a recessed well. No second hue.
-    @ViewBuilder var fill: some View {
-        if m.out {
-            shape.fill(Theme.Palette.well)
-        } else {
-            shape.fill(Theme.Palette.glass).overlay(shape.stroke(Theme.rim, lineWidth: Theme.Rim.width))
-        }
-    }
-
-    func toggle(_ key: String) {
-        let mine = m.reactions.contains { $0.mine && $0.key == key }
-        Task { await s.react(m, mine ? nil : key) }
-    }
-
-    var body: some View {
-        VStack(alignment: m.out ? .trailing : .leading, spacing: Theme.Space.rowTextGap) {
-            if showName {
-                Text(local.name(m.fromID, m.from)).font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
-                    .padding(.horizontal, Theme.Space.bubbleH)
-            }
-            Group {
-                if let u = m.url, isImage {
-                    Button { if m.type != "sticker" { viewer = Viewable(url: u, isVideo: false) } } label: {
-                        AsyncImage(url: u) { $0.resizable().scaledToFit() } placeholder: {
-                            ProgressView().tint(Theme.Palette.ink2)
-                                .frame(width: Theme.Size.mediaPlaceholder, height: Theme.Size.mediaPlaceholder)
-                        }
-                        .frame(maxWidth: Theme.Size.mediaMax)
-                        .clipShape(m.type == "sticker" ? AnyShape(Rectangle()) : AnyShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)))
-                    }
-                    .buttonStyle(.plain)
-                } else if m.type == "video", let u = m.url {
-                    Button { viewer = Viewable(url: u, isVideo: true) } label: {
-                        ZStack {
-                            AsyncImage(url: m.thumb) { $0.resizable().scaledToFit() } placeholder: {
-                                Theme.Palette.well.frame(width: Theme.Size.mediaPlaceholder * 1.5, height: Theme.Size.mediaPlaceholder)
-                            }
-                            Image(systemName: "play.fill").font(.system(size: Theme.Size.glyphTab)).foregroundStyle(.white)
-                                .frame(width: Theme.Size.control, height: Theme.Size.control).background(.black.opacity(0.45), in: Circle())
-                        }
-                        .frame(maxWidth: Theme.Size.mediaMax)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Play video")
-                } else if m.type == "voice" {
-                    Button { if let u = m.url { voice.toggle(m.id, u) } } label: {
-                        HStack(spacing: Theme.Space.valueGap) {
-                            Image(systemName: voice.playing == m.id ? "pause.fill" : "play.fill")
-                                .font(.system(size: Theme.Size.glyphRow)).frame(width: Theme.Space.iconColumn - 8)
-                            HStack(spacing: 2) {
-                                ForEach(0..<18, id: \.self) { i in
-                                    Capsule().fill(Theme.Palette.ink2).frame(width: 3, height: CGFloat(6 + (i * 7) % 16))
-                                }
-                            }
-                            .frame(height: Theme.Size.voiceBars)
-                            Text(duration).font(Theme.Typo.captionTabular).foregroundStyle(Theme.Palette.ink2)
-                        }
-                        .foregroundStyle(Theme.Palette.ink)
-                        .padding(.horizontal, Theme.Space.bubbleH).padding(.vertical, Theme.Space.bubbleV)
-                        .background { fill }
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel("Voice message, \(duration)")
-                } else {
-                    VStack(alignment: .leading, spacing: Theme.Space.rowTextGap) {
-                        if let q = m.quote {
-                            HStack(spacing: Theme.Space.valueGap) {
-                                Rectangle().fill(Theme.Palette.ink3).frame(width: 2)
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(q.from).font(Theme.Typo.caption.weight(.semibold))
-                                    Text(q.text).font(Theme.Typo.note).lineLimit(2)
-                                }
-                                .foregroundStyle(Theme.Palette.ink2)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        content
-                    }
-                    .font(Theme.Typo.body)
-                    .foregroundStyle(m.recalled ? Theme.Palette.ink2 : Theme.Palette.ink)
-                    .padding(.horizontal, Theme.Space.bubbleH).padding(.vertical, Theme.Space.bubbleV)
-                    .background { fill }
-                }
-            }
-            .opacity(m.pending ? 0.55 : 1)
-            .contextMenu { menu }
-
-            if !m.reactions.isEmpty {
-                HStack(spacing: Theme.Space.rowTextGap * 2) {
-                    ForEach(m.reactions, id: \.key) { r in
-                        Button { toggle(r.key) } label: {
-                            Text("\(r.emoji) \(r.count)").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink)
-                                .padding(.horizontal, Theme.Space.valueGap).padding(.vertical, 3)
-                                .background(r.mine ? Theme.Palette.well : Theme.Palette.glass, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            if let code = m.otp {
-                Button { UIPasteboard.general.string = code; s.toast = "Code copied" } label: {
-                    Label("Copy \(code)", systemImage: "doc.on.doc").font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
-                        .padding(.horizontal, Theme.Space.pillPad).frame(height: Theme.Size.chip + 8)
-                        .glassSurface(Capsule())
-                }
-                .buttonStyle(PressStyle())
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: m.out ? .trailing : .leading)
-        .padding(m.out ? .leading : .trailing, Theme.Space.bubbleInset)
-        .fullScreenCover(item: $viewer) { MediaViewer(item: $0) }
-    }
-
-    @ViewBuilder var content: some View {
-        if let u = m.url, !m.recalled {
-            Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: m.type == "file" ? "doc" : "link") }.tint(Theme.Palette.ink)
-        } else { Text(m.text) }
-    }
-
-    @ViewBuilder var menu: some View {
-        if !m.pending && !m.recalled {
-            Button("Reply", systemImage: "arrowshape.turn.up.left") { reply(m) }
-            Menu("React", systemImage: "face.smiling") {
-                ForEach(Self.quickReactions, id: \.key) { r in
-                    Button("\(r.emoji)  \(r.key.capitalized)") { toggle(r.key) }
-                }
-            }
-            if m.type == "text" && !m.text.isEmpty {
-                Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = m.text }
-            }
-            Button("Forward", systemImage: "arrowshape.turn.up.right") { forward(m) }
-            Button("Save to My Documents", systemImage: "icloud") { Task { await s.saveToDocuments(m) } }
-            if m.out { Button("Recall for everyone", systemImage: "arrow.uturn.backward", role: .destructive) { Task { await s.recall(m) } } }
-            Button("Delete for me", systemImage: "trash", role: .destructive) { Task { await s.deleteForMe(m) } }
         }
     }
 }
@@ -309,21 +146,42 @@ struct DoodleView: View {
     let send: (Data) -> Void
     @Environment(\.dismiss) var dismiss
     @State var canvas = PKCanvasView()
-    static let inks: [UIColor] = [.black, .systemRed, .systemBlue, .systemGreen, .systemOrange]
+    @State var color = Color.black
+    @State var width: CGFloat = 6
+    @State var erasing = false
+    static let swatches: [Color] = [.black, .white, .gray, .red, .orange, .yellow, .green, .mint, .teal, .cyan, .blue, .indigo, .purple, .pink, .brown]
+
+    func applyTool() {
+        canvas.tool = erasing ? PKEraserTool(.bitmap) : PKInkingTool(.pen, color: UIColor(color), width: width)
+    }
 
     var body: some View {
         VStack(spacing: Theme.Space.panelPair) {
             Grabber()
             DoodleCanvas(canvas: canvas)
                 .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-            HStack(spacing: Theme.Space.panelPair) {
-                ForEach(Array(Self.inks.enumerated()), id: \.offset) { _, c in
-                    Button { canvas.tool = PKInkingTool(.pen, color: c, width: 6) } label: {
-                        Circle().fill(Color(c)).frame(width: Theme.Size.chip, height: Theme.Size.chip)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: Theme.Space.panelPair) {
+                    ColorPicker("", selection: $color, supportsOpacity: false).labelsHidden()
+                        .onChange(of: color) { _, _ in erasing = false; applyTool() }
+                    ForEach(Array(Self.swatches.enumerated()), id: \.offset) { _, c in
+                        Button { color = c; erasing = false; applyTool() } label: {
+                            Circle().fill(c).frame(width: Theme.Size.chip, height: Theme.Size.chip)
+                                .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1))
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .buttonStyle(PressStyle())
                 }
-                Spacer()
+                .padding(.horizontal, 4)
+            }
+            HStack(spacing: Theme.Space.panelPair) {
+                Image(systemName: "scribble.variable").foregroundStyle(Theme.Palette.ink2)
+                Slider(value: $width, in: 2...30).onChange(of: width) { _, _ in applyTool() }
+                Button { erasing.toggle(); applyTool() } label: {
+                    Image(systemName: erasing ? "eraser.fill" : "eraser").font(.system(size: Theme.Size.glyphTab))
+                        .foregroundStyle(erasing ? Theme.Palette.tint : Theme.Palette.ink2)
+                }
+                .buttonStyle(PressStyle()).accessibilityLabel("Eraser")
                 Button { canvas.drawing = PKDrawing() } label: { GlassCircleLabel(symbol: "arrow.uturn.backward") }
                     .buttonStyle(PressStyle()).accessibilityLabel("Clear")
             }
@@ -550,18 +408,25 @@ struct FontSheet: View {
 // MARK: - Chat
 
 enum ChatSheet: String, Identifiable {
-    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera
+    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera, poll, schedule, scheduled
     var id: String { rawValue }
 }
 enum ImportKind { case document, gif }
+
+struct RowModel: Identifiable {
+    let id: String
+    let m: Msg
+    let tail: Bool      // last bubble of a run: gets the tail
+    let first: Bool     // first bubble of a run: gets the sender name and more space above
+    let stamp: Date?    // show a centred time above this message
+}
 
 struct ChatView: View {
     let chat: Chat
     @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
-    @StateObject var rec = Recorder()
     @AppStorage("compress") var compress = true
-    @State var text = ""
+    @State var composer = ComposerModel()   // a reference we never read here, so typing doesn't redraw the messages
     @State var sheet: ChatSheet?
     @State var pick: PhotosPickerItem?
     @State var cutPick: PhotosPickerItem?
@@ -569,69 +434,133 @@ struct ChatView: View {
     @State var cutouts = false
     @State var importing = false
     @State var importKind = ImportKind.document
-    @State var replyTo: Msg?
     @State var forwarding: Msg?
     @State var members: [Person] = []
-    @State var mentioned: [Person] = []
     @State var confirmDelete = false
+    @State var viewer: Viewable?
+    @State var translateText: String?
     @Environment(\.dismiss) var dismiss
 
     var live: Chat { s.chats.first { $0.id == chat.id } ?? chat }
     var title: String { local.name(chat.id, chat.name) }
-    var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var isDocs: Bool { chat.id == s.session.ownID }
+
+    func rows(_ ms: [Msg]) -> [RowModel] {
+        var out: [RowModel] = []
+        out.reserveCapacity(ms.count)
+        for (i, m) in ms.enumerated() {
+            let prev = i > 0 ? ms[i - 1] : nil
+            let next = i + 1 < ms.count ? ms[i + 1] : nil
+            let gap = prev.map { m.t.timeIntervalSince($0.t) > 3600 } ?? true
+            let first = prev == nil || prev!.out != m.out || prev!.fromID != m.fromID || gap
+            let tail = next == nil || next!.out != m.out || next!.fromID != m.fromID || next!.t.timeIntervalSince(m.t) > 3600
+            out.append(RowModel(id: m.id, m: m, tail: tail, first: first,
+                                stamp: gap && m.t.timeIntervalSince1970 > 0 ? m.t : nil))
+        }
+        return out
+    }
+
+    func name(for id: String) -> String {
+        let known = members.first(where: { $0.id == id })?.name ?? s.friends.first(where: { $0.id == id })?.name ?? "Someone"
+        return local.name(id, known)
+    }
+
+    /// "Delivered" / "Read", and in groups who has seen it.
+    func statusLine(_ ms: [Msg]) -> String? {
+        guard let l = ms.last, l.out, !l.pending else { return nil }
+        if chat.isGroup, !l.seenBy.isEmpty || l.seenCount > 0 {
+            let names = l.seenBy.map(name(for:))
+            if names.isEmpty { return "Seen by \(l.seenCount)" }
+            return names.count <= 3 ? "Seen by " + names.joined(separator: ", ") : "Seen by \(names.count) people"
+        }
+        switch l.status {
+        case "seen": return "Read"
+        case "delivered": return "Delivered"
+        default: return "Sent"
+        }
+    }
+
+    var actions: MessageActions {
+        MessageActions(
+            reply: { composer.replyTo = $0 },
+            forward: { forwarding = $0; sheet = .forward },
+            react: { m, key in
+                let mine = m.reactions.contains { $0.mine && $0.key == key }
+                Task { await s.react(m, mine ? nil : key) }
+            },
+            recall: { m in Task { await s.recall(m) } },
+            delete: { m in Task { await s.deleteForMe(m) } },
+            save: { m in Task { await s.saveToDocuments(m) } },
+            copyText: { UIPasteboard.general.string = $0; s.toast = "Copied" },
+            openMedia: { viewer = $0 },
+            translate: { translateText = $0 })
+    }
+
+    @ViewBuilder func footer(_ ms: [Msg]) -> some View {
+        if s.sending > 0 {
+            Text("Sending…").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
+        } else if let line = statusLine(ms) {
+            Text(line).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
+        }
+        let who = s.typists(chat.id)
+        if !who.isEmpty {
+            TypingBubble(names: chat.isGroup ? who : []).frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+        }
+    }
 
     var body: some View {
         let ms = s.msgs
+        let avatars = Dictionary(members.map { ($0.id, $0.avatar) }, uniquingKeysWith: { a, _ in a })
+        let acts = actions
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: Theme.Space.bubbleGap) {
-                    ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
-                        let prev = i > 0 ? ms[i - 1] : nil
-                        let first = prev == nil || prev!.out != m.out || prev!.fromID != m.fromID
-                        if m.t.timeIntervalSince1970 > 0, prev == nil || m.t.timeIntervalSince(prev!.t) > 3600 {
-                            Text(m.t.formatted(date: .abbreviated, time: .shortened))
-                                .font(Theme.Typo.captionTabular).foregroundStyle(Theme.Palette.ink2)
-                                .padding(.vertical, Theme.Space.labelGap)
-                        }
-                        Bubble(m: m, tail: i == ms.count - 1 || ms[i + 1].out != m.out || ms[i + 1].fromID != m.fromID,
-                               showName: chat.isGroup && !m.out && first,
-                               reply: { replyTo = $0 }, forward: { forwarding = $0; sheet = .forward })
-                            .padding(.top, first ? Theme.Space.bubbleTurnGap : 0)
-                            .id(m.id)
+                LazyVStack(spacing: 0) {
+                    ForEach(rows(ms)) { r in
+                        if let t = r.stamp { StampLabel(date: t) }
+                        MessageRow(m: r.m, tail: r.tail,
+                                   name: chat.isGroup && !r.m.out && r.first ? local.name(r.m.fromID, r.m.from) : nil,
+                                   group: chat.isGroup, showAvatar: chat.isGroup && !r.m.out && r.tail,
+                                   avatarName: r.m.from, avatarURL: avatars[r.m.fromID] ?? nil, actions: acts)
+                            .equatable()
+                            .padding(.top, r.first ? 8 : 2)
+                            .id(r.id)
                     }
-                    if s.sending > 0 {
-                        Text("Sending…").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
-                            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Theme.Space.sendInset)
-                    } else if let l = ms.last, l.out, !l.pending {
-                        Text(l.status == "seen" ? "Seen" : l.status == "delivered" ? "Delivered" : "Sent")
-                            .font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
-                            .frame(maxWidth: .infinity, alignment: .trailing).padding(.trailing, Theme.Space.sendInset)
-                    }
+                    footer(ms)
+                    Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, Theme.Space.pageList)
-                .padding(.vertical, Theme.Space.labelGap)
+                .padding(.horizontal, 12)
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: ms.last?.id) { _, id in
-                if let id { withAnimation(Theme.Motion.panelRise) { proxy.scrollTo(id, anchor: .bottom) } }
-            }
+            .onChange(of: ms.last?.id) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: s.isTyping(chat.id)) { _, on in if on { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
         }
-        .background(Backdrop())
+        .background(Color(.systemBackground))
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComposerBar(model: composer, chat: chat, title: title, members: members,
+                        attach: { sheet = .attach }, sendLater: { sheet = .schedule },
+                        send: { t, q, mentions in Task { await s.text(chat.id, t, quote: q, mentions: mentions) } },
+                        sendVoice: { url in Task { await s.sendVoice(chat.id, url) } },
+                        micDenied: { s.error = "Allow microphone access for this app in Settings to record voice messages." },
+                        typing: { if !isDocs { Task { await s.sendTyping(chat.id) } } })
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton }
             ToolbarItem(placement: .topBarTrailing) { moreMenu }
         }
         .toolbar(.hidden, for: .tabBar)
-        .safeAreaInset(edge: .bottom, spacing: 0) { bar }
-        .task { s.msgs = []; await s.open(chat) }
-        .task { if chat.isGroup { members = await s.groupMembers(chat.id) } }
-        .onAppear { text = local.drafts[chat.id] ?? "" }
-        .onChange(of: text) { _, v in
-            local.drafts[chat.id] = v.isEmpty ? nil : v
-            if !v.isEmpty { Task { await s.sendTyping(chat.id) } }
+        .fullScreenCover(item: $viewer) { MediaViewer(item: $0) }
+        .translationPresentation(isPresented: Binding(get: { translateText != nil }, set: { if !$0 { translateText = nil } }),
+                                 text: translateText ?? "")
+        .task {
+            s.msgs = []
+            if isDocs { await s.syncDocuments() }
+            await s.open(chat, markRead: !isDocs)
         }
+        .task { if chat.isGroup { members = await s.groupMembers(chat.id) } }
         .onDisappear {
             if s.current?.id == chat.id { s.current = nil }
             Task { await s.loadChats() }
@@ -679,16 +608,19 @@ struct ChatView: View {
                 case .stickers: Stickers(chatID: chat.id)
                 case .doodle: DoodleView { d in Task { await s.sendFile(chat.id, d, name: "doodle.png") } }
                     .presentationDetents([.large])
-                case .quick: QuickSheet { text = $0 }.presentationDetents([.medium, .large])
+                case .quick: QuickSheet { composer.text = $0 }.presentationDetents([.medium, .large])
                 case .bank: BankSheet { t in Task { await s.text(chat.id, t) } }.presentationDetents([.medium, .large])
                 case .card: PersonPicker { p in Task { await s.sendCard(chat.id, p.id) } }
                 case .reminder: ReminderSheet(chatName: title).presentationDetents([.medium])
-                case .font: FontSheet(text: $text).presentationDetents([.medium, .large])
+                case .font: FontSheet(text: Binding(get: { composer.text }, set: { composer.text = $0 })).presentationDetents([.medium, .large])
                 case .docs: DocsSheet(target: chat).presentationDetents([.medium, .large])
                 case .forward:
                     TargetPicker(title: "Forward to", includeFriends: true) { target in
                         if let m = forwarding { Task { await s.forward(m, fromID: chat.id, fromKind: chat.kind, to: target); s.toast = "Forwarded" } }
                     }
+                case .poll: PollSheet(chat: chat).presentationDetents([.large])
+                case .schedule: ScheduleSheet(chat: chat, text: composer.text) { composer.text = "" }.presentationDetents([.medium])
+                case .scheduled: ScheduledSheet(chat: chat).presentationDetents([.medium, .large])
                 case .camera:
                     CameraPicker { img in
                         if let d = img.jpegData(compressionQuality: 0.92) { Task { await s.sendFile(chat.id, d, name: "photo.jpg", compress: compress) } }
@@ -705,40 +637,6 @@ struct ChatView: View {
     }
 
     // MARK: Pieces
-
-    func send() {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
-        let mentions = mentionPayload(t)
-        let quote = replyTo
-        text = ""; replyTo = nil; mentioned = []
-        Task { await s.text(chat.id, t, quote: quote, mentions: mentions) }
-    }
-
-    /// @mentions as Zalo wants them: who, where in the text, and how long.
-    func mentionPayload(_ t: String) -> [[String: Any]] {
-        let ns = t as NSString
-        return mentioned.compactMap { p in
-            let r = ns.range(of: "@" + p.name)
-            return r.location == NSNotFound ? nil : ["uid": p.id, "pos": r.location, "len": r.length]
-        }
-    }
-
-    /// The word being typed after an @, when this is a group.
-    var mentionQuery: String? {
-        guard chat.isGroup, let r = text.range(of: "@", options: .backwards) else { return nil }
-        let tail = String(text[r.upperBound...])
-        return tail.contains(" ") || tail.contains("\n") ? nil : tail
-    }
-    var mentionChoices: [Person] {
-        guard let q = mentionQuery else { return [] }
-        return Array(members.filter { q.isEmpty || $0.name.localizedStandardContains(q) }.prefix(6))
-    }
-
-    func pickMention(_ p: Person) {
-        if let r = text.range(of: "@", options: .backwards) { text = String(text[..<r.lowerBound]) + "@" + p.name + " " }
-        mentioned.append(p)
-    }
 
     /// Closes the attach sheet first, then runs the action, so pickers can open.
     func go(_ f: @escaping () -> Void) {
@@ -757,6 +655,7 @@ struct ChatView: View {
         add("person.crop.square", "Cutout sticker") { cutouts = true }
         add("doc.on.clipboard", "Paste image") { pasteImage() }
         add("mappin.and.ellipse", "Location") { shareLocation() }
+        if chat.isGroup { add("chart.bar", "Poll") { sheet = .poll } }
         add("alarm", "Reminder") { sheet = .reminder }
         add("bolt.bubble", "Quick messages") { sheet = .quick }
         add("person.text.rectangle", "Name card") { sheet = .card }
@@ -784,22 +683,17 @@ struct ChatView: View {
         }
     }
 
-    func finishVoice() {
-        if let u = rec.finish() { Task { await s.sendVoice(chat.id, u) } }
-    }
-
-    func mmss(_ n: Int) -> String { "\(n / 60):" + String(format: "%02d", n % 60) }
-
-    /// The name pill in the system navigation bar. Tapping it opens the profile or group info.
+    /// iMessage header: the picture on top, the name underneath with a chevron.
     var titleButton: some View {
         Button { sheet = .info } label: {
-            HStack(spacing: Theme.Space.valueGap) {
-                Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: Theme.Size.avatarPill)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title).font(Theme.Typo.pill).foregroundStyle(Theme.Palette.ink).lineLimit(1)
-                    if s.isTyping(chat.id) { Text("typing…").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2) }
+            VStack(spacing: 1) {
+                Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: 30)
+                HStack(spacing: 2) {
+                    Text(title).font(.caption2).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
                 }
             }
+            .foregroundStyle(.primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(chat.isGroup ? "Group info" : "Profile")
@@ -816,114 +710,11 @@ struct ChatView: View {
             Button(live.pinned ? "Unpin" : "Pin", systemImage: live.pinned ? "pin.slash" : "pin") { Task { await s.pin(live) } }
             Button(live.muted ? "Unmute" : "Mute", systemImage: live.muted ? "bell" : "bell.slash") { Task { await s.mute(live) } }
             Button("Mark as unread", systemImage: "circle.fill") { Task { await s.markUnread(live); dismiss() } }
+            Button("Scheduled messages", systemImage: "clock") { sheet = .scheduled }
             ShareLink("Export chat", item: exportText)
             Button("Info", systemImage: "info.circle") { sheet = .info }
             Button("Delete conversation", systemImage: "trash", role: .destructive) { confirmDelete = true }
         } label: { Image(systemName: "ellipsis") }
-    }
-
-    var bar: some View {
-        VStack(spacing: Theme.Space.labelGap) {
-            if !mentionChoices.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Theme.Space.chipGap) {
-                        ForEach(mentionChoices) { p in
-                            Button { pickMention(p) } label: {
-                                Text("@" + p.name).font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
-                                    .padding(.horizontal, Theme.Space.pillPad).frame(height: Theme.Size.chip + 8)
-                                    .glassSurface(Capsule())
-                            }
-                            .buttonStyle(PressStyle())
-                        }
-                    }
-                }
-            }
-            if let r = replyTo {
-                HStack(spacing: Theme.Space.valueGap) {
-                    Rectangle().fill(Theme.Palette.ink3).frame(width: 2)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Replying to " + (r.out ? "yourself" : (r.from.isEmpty ? title : r.from))).font(Theme.Typo.caption.weight(.semibold))
-                        Text(r.text).font(Theme.Typo.note).lineLimit(1)
-                    }
-                    .foregroundStyle(Theme.Palette.ink2)
-                    Spacer()
-                    Button { replyTo = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Palette.ink3) }
-                        .buttonStyle(.plain).accessibilityLabel("Cancel reply")
-                }
-                .padding(.horizontal, Theme.Space.labelInset)
-                .frame(height: Theme.Size.control)
-            }
-            GlassGroup { Group { if rec.active { recordingBar } else { composer } } }
-        }
-            .padding(.horizontal, Theme.Space.pageList)
-            .padding(.top, Theme.Space.labelGap)
-            .padding(.bottom, Theme.Space.labelGap)
-    }
-
-    /// Attach circle + glass field; the send circle is the screen's one glow-filled control.
-    var composer: some View {
-        HStack(alignment: .bottom, spacing: Theme.Space.composerGap) {
-            Button { sheet = .attach } label: { GlassCircleLabel(symbol: "plus") }
-                .buttonStyle(PressStyle()).accessibilityLabel("Attach")
-            HStack(alignment: .bottom, spacing: Theme.Space.chipGap) {
-                TextField("", text: $text, prompt: Text("Message").foregroundStyle(Theme.Palette.ink3), axis: .vertical)
-                    .font(Theme.Typo.body)
-                    .foregroundStyle(Theme.Palette.ink)
-                    .lineLimit(1...5)
-                    .padding(.vertical, Theme.Space.composerV)
-                if hasText {
-                    Button(action: send) {
-                        Image(systemName: "arrow.up")
-                            .font(.system(size: Theme.Size.glyphSend, weight: .semibold))
-                            .foregroundStyle(Theme.Palette.onGlow)
-                            .frame(width: Theme.Size.sendButton, height: Theme.Size.sendButton)
-                            .background(Theme.Palette.glow, in: Circle())
-                    }
-                    .buttonStyle(PressStyle())
-                    .padding(.bottom, Theme.Space.sendInset)
-                    .accessibilityLabel("Send")
-                } else {
-                    Button {
-                        rec.start { ok in if !ok { s.error = "Allow microphone access for this app in Settings to record voice messages." } }
-                    } label: {
-                        Image(systemName: "mic")
-                            .font(.system(size: Theme.Size.glyphSend, weight: .medium))
-                            .foregroundStyle(Theme.Palette.ink2)
-                            .frame(width: Theme.Size.sendButton, height: Theme.Size.sendButton)
-                    }
-                    .buttonStyle(PressStyle())
-                    .padding(.bottom, Theme.Space.sendInset)
-                    .accessibilityLabel("Record voice message")
-                }
-            }
-            .padding(.leading, Theme.Space.composerLead)
-            .padding(.trailing, Theme.Space.sendInset)
-            .glassSurface(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
-        }
-    }
-
-    var recordingBar: some View {
-        HStack(spacing: Theme.Space.composerGap) {
-            Button { rec.cancel() } label: { GlassCircleLabel(symbol: "trash") }
-                .buttonStyle(PressStyle()).accessibilityLabel("Discard")
-            HStack(spacing: Theme.Space.valueGap) {
-                Circle().fill(Theme.Palette.error).frame(width: 8, height: 8)
-                Text(mmss(rec.seconds)).font(Theme.Typo.value).foregroundStyle(Theme.Palette.ink)
-                Spacer()
-                Text("Recording").font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2)
-            }
-            .padding(.horizontal, Theme.Space.pillPad)
-            .frame(height: Theme.Size.control)
-            .glassSurface(Capsule())
-            Button(action: finishVoice) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: Theme.Size.glyphSend, weight: .semibold))
-                    .foregroundStyle(Theme.Palette.onGlow)
-                    .frame(width: Theme.Size.control, height: Theme.Size.control)
-                    .background(Theme.Palette.glow, in: Circle())
-            }
-            .buttonStyle(PressStyle()).accessibilityLabel("Send voice message")
-        }
     }
 }
 
@@ -978,5 +769,261 @@ struct DocsSheet: View {
         }
         .padding(.horizontal, Theme.Space.pageList)
         .task { items = await s.myDocuments(); loaded = true }
+    }
+}
+
+// MARK: - Polls
+
+struct ToggleLine: View {
+    let symbol: String
+    let title: String
+    @Binding var isOn: Bool
+    var body: some View {
+        HStack(spacing: Theme.Space.iconGap) {
+            RowGlyph(symbol: symbol).frame(width: Theme.Space.iconColumn)
+            Text(title).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+            Spacer(minLength: Theme.Space.valueGap)
+            Toggle("", isOn: $isOn).labelsHidden()
+        }
+        .padding(.horizontal, Theme.Space.panelPad)
+        .frame(minHeight: Theme.Space.row)
+    }
+}
+
+/// A group poll inside the chat: tap an option to vote, see live counts.
+struct PollCard: View {
+    let id: Int
+    let fallback: String
+    @EnvironmentObject var s: Store
+    @State var adding = false
+    @State var newOption = ""
+    var poll: Poll? { s.polls[id] }
+
+    func share(_ p: Poll, _ o: PollOption) -> CGFloat { p.totalVotes == 0 ? 0 : CGFloat(o.votes) / CGFloat(p.totalVotes) }
+
+    func tap(_ p: Poll, _ o: PollOption) {
+        guard p.canVote, !p.closed, !p.expired else { return }
+        var mine = Set(p.myVotes)
+        if p.allowMultiple {
+            if mine.contains(o.id) { mine.remove(o.id) } else { mine.insert(o.id) }
+        } else {
+            mine = mine.contains(o.id) ? [] : [o.id]
+        }
+        Task { await s.vote(id, Array(mine)) }
+    }
+
+    func status(_ p: Poll) -> String {
+        if p.closed { return "Closed · \(p.totalVotes) votes" }
+        if p.expired { return "Ended · \(p.totalVotes) votes" }
+        return "\(p.totalVotes) votes" + (p.anonymous ? " · anonymous" : "") + (p.allowMultiple ? " · pick several" : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelPair) {
+            Label("Poll", systemImage: "chart.bar.fill").font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
+            Text(poll?.question ?? fallback).font(Theme.Typo.bodyStrong).foregroundStyle(Theme.Palette.ink)
+            if let p = poll {
+                ForEach(p.options) { o in
+                    Button { tap(p, o) } label: {
+                        HStack(spacing: Theme.Space.valueGap) {
+                            Image(systemName: p.myVotes.contains(o.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(p.myVotes.contains(o.id) ? Theme.Palette.tint : Theme.Palette.ink3)
+                            Text(o.text).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink).multilineTextAlignment(.leading)
+                            Spacer(minLength: Theme.Space.rowTextGap * 2)
+                            Text("\(o.votes)").font(Theme.Typo.captionTabular).foregroundStyle(Theme.Palette.ink2)
+                        }
+                        .padding(.horizontal, Theme.Space.valueGap)
+                        .frame(minHeight: Theme.Size.control - 4)
+                        .background {
+                            GeometryReader { g in
+                                RoundedRectangle(cornerRadius: Theme.Radius.ribbon, style: .continuous)
+                                    .fill(Theme.Palette.well).frame(width: g.size.width * share(p, o))
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                HStack(spacing: Theme.Space.panelPair) {
+                    Text(status(p)).font(Theme.Typo.caption).foregroundStyle(Theme.Palette.ink2)
+                    Spacer()
+                    if p.canAddOptions && !p.closed && !p.expired {
+                        Button("Add option") { adding = true }.font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
+                    }
+                    if p.canClose && !p.closed && !p.expired {
+                        Button("Close poll") { Task { await s.lockPoll(id) } }.font(Theme.Typo.label).foregroundStyle(Theme.Palette.ink)
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                ProgressView().tint(Theme.Palette.ink2)
+            }
+        }
+        .padding(Theme.Space.bubbleH)
+        .frame(maxWidth: 300, alignment: .leading)
+        .glassSurface(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+        .task { await s.loadPoll(id) }
+        .alert("Add option", isPresented: $adding) {
+            TextField("Option", text: $newOption)
+            Button("Add") {
+                let t = newOption.trimmingCharacters(in: .whitespacesAndNewlines)
+                newOption = ""
+                if !t.isEmpty { Task { await s.addPollOptions(id, [t]) } }
+            }
+            Button("Cancel", role: .cancel) { newOption = "" }
+        }
+    }
+}
+
+struct PollSheet: View {
+    let chat: Chat
+    @EnvironmentObject var s: Store
+    @Environment(\.dismiss) var dismiss
+    @State var question = ""
+    @State var options = ["", ""]
+    @State var multiple = false
+    @State var addOptions = false
+    @State var anonymous = false
+    @State var hideResults = false
+    @State var hasExpiry = false
+    @State var expiry = Date().addingTimeInterval(86400)
+    @State var sending = false
+    var cleaned: [String] { options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("New poll")
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+                    ListPanel {
+                        FieldRow(symbol: "questionmark.bubble", title: "Question") {
+                            TextField("", text: $question, prompt: Text("Ask the group").foregroundStyle(Theme.Palette.ink3))
+                                .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                        }
+                    }
+                    SectionLabel("Options")
+                    ListPanel {
+                        ForEach(options.indices, id: \.self) { i in
+                            FieldRow(symbol: "circle", title: "\(i + 1)") {
+                                TextField("", text: $options[i], prompt: Text("Option").foregroundStyle(Theme.Palette.ink3))
+                                    .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                            }
+                            RowSeparator()
+                        }
+                        Button { options.append("") } label: { Row(title: "Add option") { RowGlyph(symbol: "plus") } }
+                            .buttonStyle(PressStyle(scale: 1))
+                    }
+                    ListPanel {
+                        ToggleLine(symbol: "checklist", title: "Pick several answers", isOn: $multiple)
+                        RowSeparator()
+                        ToggleLine(symbol: "plus.circle", title: "Members can add options", isOn: $addOptions)
+                        RowSeparator()
+                        ToggleLine(symbol: "eye.slash", title: "Anonymous votes", isOn: $anonymous)
+                        RowSeparator()
+                        ToggleLine(symbol: "chart.bar", title: "Hide results until voting", isOn: $hideResults)
+                        RowSeparator()
+                        ToggleLine(symbol: "clock", title: "Ends automatically", isOn: $hasExpiry)
+                        if hasExpiry {
+                            RowSeparator()
+                            HStack {
+                                Text("Ends").font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                                Spacer()
+                                DatePicker("", selection: $expiry, in: Date().addingTimeInterval(300)...).labelsHidden()
+                            }
+                            .padding(.horizontal, Theme.Space.panelPad).frame(minHeight: Theme.Space.row)
+                        }
+                    }
+                    PrimaryCapsuleButton(title: sending ? "Creating…" : "Create poll", symbol: "chart.bar") {
+                        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !q.isEmpty, cleaned.count >= 2, !sending else { s.error = "A poll needs a question and at least two options."; return }
+                        sending = true
+                        Task {
+                            let ok = await s.createPoll(group: chat.id, question: q, options: cleaned, multiple: multiple, addOptions: addOptions,
+                                                        anonymous: anonymous, hideResults: hideResults, expires: hasExpiry ? expiry : nil)
+                            sending = false
+                            if ok { dismiss() }
+                        }
+                    }
+                }
+                .padding(.bottom, Theme.Space.scrollTail)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .padding(.horizontal, Theme.Space.pageList)
+    }
+}
+
+// MARK: - Scheduled messages
+
+struct ScheduleSheet: View {
+    let chat: Chat
+    let text: String
+    let done: () -> Void
+    @Environment(\.dismiss) var dismiss
+    @State var date = Date().addingTimeInterval(3600)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("Send later")
+            ListPanel {
+                Text(text).font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).lineLimit(3)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.Space.panelPad)
+                RowSeparator()
+                HStack {
+                    Text("When").font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                    Spacer()
+                    DatePicker("", selection: $date, in: Date().addingTimeInterval(60)...).labelsHidden()
+                }
+                .padding(.horizontal, Theme.Space.panelPad).frame(minHeight: Theme.Space.row)
+            }
+            PrimaryCapsuleButton(title: "Schedule", symbol: "clock") {
+                let item = ScheduledMsg(chatID: chat.id, kind: chat.kind, chatName: chat.name, text: text, date: date)
+                Local.shared.scheduled.append(item)
+                Task {
+                    await Notifier.shared.ask()
+                    Notifier.shared.scheduleDue(id: item.id, chat: Local.shared.name(chat.id, chat.name), at: date)
+                }
+                done()
+                dismiss()
+            }
+            Text("It sends by itself while the app is open or kept alive in the background. If the app is closed, you get a banner at that time. Open the app and it sends.")
+                .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
+            Spacer()
+        }
+        .padding(.horizontal, Theme.Space.pageList)
+    }
+}
+
+struct ScheduledSheet: View {
+    let chat: Chat
+    @ObservedObject var local = Local.shared
+    var items: [ScheduledMsg] { local.scheduled.filter { $0.chatID == chat.id }.sorted { $0.date < $1.date } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
+            Grabber().frame(maxWidth: .infinity)
+            ScreenTitle("Scheduled")
+            if items.isEmpty {
+                Text("Nothing scheduled in this chat. Touch and hold the send button to send a message later.")
+                    .font(Theme.Typo.note).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, Theme.Space.labelInset)
+            } else {
+                ListPanel {
+                    ForEach(items) { m in
+                        Row(title: m.text, sub: m.date.formatted(date: .abbreviated, time: .shortened)) { RowGlyph(symbol: "clock") } trailing: {
+                            Button {
+                                local.scheduled.removeAll { $0.id == m.id }
+                                Notifier.shared.cancel(m.id)
+                            } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Palette.ink3) }
+                                .buttonStyle(.plain).accessibilityLabel("Cancel")
+                        }
+                        if m.id != items.last?.id { RowSeparator() }
+                    }
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, Theme.Space.pageList)
     }
 }

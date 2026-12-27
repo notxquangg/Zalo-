@@ -56,14 +56,9 @@ struct ProfileHeader: View {
         let note = (local.notes[key] ?? "").isEmpty ? (info?.bio ?? "") : (local.notes[key] ?? "")
         VStack(alignment: .leading, spacing: Theme.Space.panelPair) {
             ZStack(alignment: .bottomLeading) {
-                Group {
-                    if let b = local.banner(key) {
-                        Image(uiImage: b).resizable().scaledToFill()
-                    } else if let c = info?.cover {
-                        AsyncImage(url: c) { $0.resizable().scaledToFill() } placeholder: { gradient }
-                    } else {
-                        gradient
-                    }
+                ZStack {
+                    gradient
+                    CachedImage(url: info?.cover, maxPixel: 1200, fill: true)   // the banner from the person's Zalo profile
                 }
                 .frame(height: Theme.Size.banner)
                 .frame(maxWidth: .infinity)
@@ -98,6 +93,7 @@ struct PersonSheet: View {
     @State var bannerPick: PhotosPickerItem?
     @State var bioDraft = ""
     @State var savingBio = false
+    @State var nickDraft = ""
     @EnvironmentObject var s: Store
     var key: String { isMe ? "me" : person.id }
 
@@ -126,10 +122,13 @@ struct PersonSheet: View {
                 SectionLabel("Only you see this")
                 ListPanel {
                     if !isMe {
+                        Row(title: "Zalo name", sub: person.name) { RowGlyph(symbol: "person") }
+                        RowSeparator()
                         FieldRow(symbol: "pencil", title: "Nickname") {
-                            TextField("", text: Binding(get: { local.nicknames[person.id] ?? "" }, set: { local.nicknames[person.id] = $0 }),
-                                      prompt: Text(person.name).foregroundStyle(Theme.Palette.ink3))
+                            TextField("", text: $nickDraft, prompt: Text("Same as in Zalo").foregroundStyle(Theme.Palette.ink3))
                                 .multilineTextAlignment(.trailing).font(Theme.Typo.body).foregroundStyle(Theme.Palette.ink)
+                                .submitLabel(.done)
+                                .onSubmit { Task { await s.setAlias(person.id, nickDraft) } }
                         }
                         RowSeparator()
                     }
@@ -155,18 +154,6 @@ struct PersonSheet: View {
                         }
                         .buttonStyle(PressStyle(scale: 1))
                     }
-                    RowSeparator()
-                    PhotosPicker(selection: $bannerPick, matching: .images) {
-                        Row(title: "Banner", sub: local.banner(key) == nil ? "None" : "Your photo") { RowGlyph(symbol: "photo.artframe") } trailing: { ChevronGlyph() }
-                    }
-                    .buttonStyle(PressStyle(scale: 1))
-                    if local.banner(key) != nil {
-                        RowSeparator()
-                        Button { local.setImage("banner-" + key, nil) } label: {
-                            Row(title: "Remove banner") { RowGlyph(symbol: "trash") }
-                        }
-                        .buttonStyle(PressStyle(scale: 1))
-                    }
                 }
                 if !isMe {
                     SectionLabel("Posts")
@@ -178,7 +165,10 @@ struct PersonSheet: View {
             .padding(.bottom, Theme.Space.scrollTail)
         }
         .scrollDismissesKeyboard(.interactively)
-        .task { if isMe { await s.loadProfile(nil); bioDraft = s.profiles["me"]?.bio ?? "" } }
+        .task { if isMe { await s.loadProfile(nil); bioDraft = s.profiles["me"]?.bio ?? "" } else { nickDraft = local.nicknames[person.id] ?? "" } }
+        .onDisappear {
+            if !isMe, nickDraft != (local.nicknames[person.id] ?? "") { Task { await s.setAlias(person.id, nickDraft) } }
+        }
         .onChange(of: picPick) { _, p in
             guard let p else { return }
             Task { if let d = try? await p.loadTransferable(type: Data.self) { local.setImage("pic-" + key, d) }; picPick = nil }
@@ -441,6 +431,8 @@ struct FeedView: View {
 
     var body: some View {
         NavigationStack {
+            ZStack {
+            Backdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.panelGap) {
                     Text("Zalo doesn't let other apps read or post to its Timeline, so posts here stay on this iPhone.")
@@ -454,7 +446,8 @@ struct FeedView: View {
                 .padding(.horizontal, Theme.Space.pageList)
                 .padding(.bottom, Theme.Space.labelGap)
             }
-            .background(Backdrop())
+            .scrollContentBackground(.hidden)
+            }
             .navigationTitle("Newsfeed")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
