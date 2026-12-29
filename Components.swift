@@ -60,9 +60,14 @@ struct GlassPanel<Content: View>: View {
         self.content = content()
     }
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassSurface(RoundedRectangle(cornerRadius: radius, style: .continuous), clear: clear)
+            // Content panels use a standard material. Liquid Glass stays on the
+            // functional layer (navigation, toolbars and interactive controls).
+            .background(clear ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
+            .overlay(shape.strokeBorder(Theme.rim, lineWidth: Theme.Rim.width))
+            .shadow(color: Theme.Palette.shadow, radius: Theme.Shadow.radius, x: 0, y: Theme.Shadow.y)
     }
 }
 
@@ -347,9 +352,21 @@ struct Backdrop: View {
             LinearGradient(colors: [p.top.opacity(Theme.Atmosphere.mistAlpha), p.top.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
                 .frame(width: size.width, height: Theme.Atmosphere.mistHeight)
+            // A restrained multi-reference atmosphere: sky blue, lilac and warm horizon
+            // sit behind the material only. The glass remains the foreground material.
             RadialGradient(colors: [p.glow, p.glow.opacity(0)], center: .center, startRadius: 0, endRadius: r)
                 .frame(width: r * 2, height: r * 2)
                 .position(x: size.width * Theme.Atmosphere.glowX, y: Theme.Atmosphere.glowY)
+            RadialGradient(colors: [Theme.Palette.cerulean.opacity(0.055), .clear],
+                           center: .center, startRadius: 0, endRadius: r * 0.95)
+                .frame(width: r * 1.9, height: r * 1.9)
+                .position(x: size.width * 0.10, y: size.height * 0.34)
+            RadialGradient(colors: [Theme.Palette.lilac.opacity(0.045), .clear],
+                           center: .center, startRadius: 0, endRadius: r * 0.85)
+                .frame(width: r * 1.7, height: r * 1.7)
+                .position(x: size.width * 0.88, y: size.height * 0.64)
+            LinearGradient(colors: [Theme.Palette.apricot.opacity(0.035), .clear],
+                           startPoint: .bottom, endPoint: .center)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }

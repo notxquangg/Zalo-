@@ -715,7 +715,8 @@ struct Session: Equatable {
                 guard let uid = r["id"] as? String else { return nil }
                 let known = friends.first(where: { $0.id == uid })
                 let given = (r["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                return Person(id: uid, name: given ?? known?.name ?? uid, avatar: known?.avatar)
+                let avatar = (r["avatar"] as? String).flatMap(URL.init(string:)) ?? known?.avatar
+                return Person(id: uid, name: given ?? known?.name ?? uid, avatar: avatar)
             }
         } catch { fail(error); return [] }
     }

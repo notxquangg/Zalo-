@@ -59,7 +59,7 @@ struct Settings: View {
         return "Copy older messages from the Zalo app on your phone"
     }
 
-    static let backgrounds = ["system", "ocean", "sunset", "mint", "graphite", "color", "photo"]
+    static let backgrounds = ["system", "ocean", "sunset", "mint", "graphite", "lilac", "seaGlass", "dusk", "color", "photo"]
     static let designs = ["default", "rounded", "serif", "mono"]
 
     var body: some View {

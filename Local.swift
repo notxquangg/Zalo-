@@ -27,6 +27,29 @@ final class Local: ObservableObject {
         }
     }
     @Published var rev = 0
+    /// Per-chat appearance preferences. Photos are stored locally and never uploaded to Zalo.
+    @Published var chatBackgrounds: [String: String] = Local.load("chatBackgrounds") ?? [:] {
+        didSet { Local.save("chatBackgrounds", chatBackgrounds) }
+    }
+
+    private func chatBackgroundKey(_ id: String) -> String {
+        "chat-bg-" + id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
+    }
+
+    func chatBackground(_ id: String) -> UIImage? {
+        guard let key = chatBackgrounds[id], key != "plain" else { return nil }
+        return image(chatBackgroundKey(id))
+    }
+
+    func setChatBackground(_ id: String, image data: Data?) {
+        if let data {
+            setImage(chatBackgroundKey(id), data)
+            chatBackgrounds[id] = "photo"
+        } else {
+            setImage(chatBackgroundKey(id), nil)
+            chatBackgrounds[id] = "plain"
+        }
+    }
 
     private var cache: [String: UIImage] = [:]
     private let dir: URL = {

@@ -36,7 +36,7 @@ extension PersonRow where Trailing == EmptyView {
     init(person: Person, sub: String? = nil) { self.init(person: person, sub: sub, trailing: { EmptyView() }) }
 }
 
-/// Banner, picture, name and description from Zalo. Your private picture, banner and note go on top.
+/// Zalo profile details with optional local-only picture and banner overrides.
 struct ProfileHeader: View {
     let person: Person
     var isMe = false
@@ -58,7 +58,11 @@ struct ProfileHeader: View {
             ZStack(alignment: .bottomLeading) {
                 ZStack {
                     gradient
-                    CachedImage(url: info?.cover, maxPixel: 1200, fill: true)   // the banner from the person's Zalo profile
+                    if let ownBanner = local.banner(key) {
+                        Image(uiImage: ownBanner).resizable().scaledToFill()
+                    } else {
+                        CachedImage(url: info?.cover, maxPixel: 1200, fill: true)
+                    }
                 }
                 .frame(height: Theme.Size.banner)
                 .frame(maxWidth: .infinity)
@@ -141,12 +145,26 @@ struct PersonSheet: View {
                         }
                         RowSeparator()
                     }
+                    PhotosPicker(selection: $bannerPick, matching: .images) {
+                        Row(title: "Banner", sub: local.banner(key) == nil ? "Using Zalo's banner" : "Using your own banner") {
+                            RowGlyph(symbol: "photo.on.rectangle")
+                        } trailing: { ChevronGlyph() }
+                    }
+                    .buttonStyle(PressStyle(scale: 1))
+                    RowSeparator()
                     PhotosPicker(selection: $picPick, matching: .images) {
                         Row(title: "Profile picture", sub: local.picture(key) == nil ? "Using Zalo's picture" : "Using your own photo") {
                             RowGlyph(symbol: "person.crop.circle")
                         } trailing: { ChevronGlyph() }
                     }
                     .buttonStyle(PressStyle(scale: 1))
+                    if local.banner(key) != nil {
+                        RowSeparator()
+                        Button { local.setImage("banner-" + key, nil) } label: {
+                            Row(title: "Use Zalo's banner again") { RowGlyph(symbol: "arrow.uturn.backward") }
+                        }
+                        .buttonStyle(PressStyle(scale: 1))
+                    }
                     if local.picture(key) != nil {
                         RowSeparator()
                         Button { local.setImage("pic-" + key, nil) } label: {
@@ -277,6 +295,22 @@ struct GroupInfoSheet: View {
                 VStack(spacing: Theme.Space.panelPair) {
                     Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: Theme.Size.avatarHero)
                     Text(chat.name).font(Theme.Typo.statement).foregroundStyle(Theme.Palette.ink)
+                    if !people.isEmpty {
+                        HStack(spacing: -7) {
+                            ForEach(Array(people.prefix(6))) { person in
+                                Portrait(id: person.id, name: person.name, url: person.avatar, size: 25)
+                                    .overlay(Circle().stroke(Theme.Palette.canvas, lineWidth: 2))
+                            }
+                            if people.count > 6 {
+                                Text("+\\(people.count - 6)")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(Theme.Palette.ink2)
+                                    .frame(width: 25, height: 25)
+                                    .background(Theme.Palette.well, in: Circle())
+                            }
+                        }
+                        .padding(.top, 3)
+                    }
                 }
                 .frame(maxWidth: .infinity)
 

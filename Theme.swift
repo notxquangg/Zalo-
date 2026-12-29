@@ -61,6 +61,18 @@ enum Theme {
         // Semantic (text or an 18pt glyph only)
         static let error   = Color(hex: 0xC2452D)
         static let success = Color(hex: 0x3F7D58)
+
+        // Cross-style semantic pigments. Native amber remains the only global UI tint;
+        // these hues are reserved for content meaning (media, status, routes, and group identity).
+        static let cerulean = Color(hex: 0x2F80C8)       // Cerulean Taxiway / Frost Contour
+        static let periwinkle = Color(hex: 0x7885E8)    // Periwinkle Oval / Aubergine Mobile
+        static let lilac = Color(hex: 0xB9A9D8)         // Lilac Windowseat
+        static let apricot = Color(hex: 0xF0B27A)       // Afterglow Ridges / Lastlight Towpath
+        static let coral = Color(hex: 0xE87562)         // Tangerine Daybars / Garnet Whorl
+        static let pine = Color(hex: 0x397B68)          // Ripe Tally / Skerry Relief
+        static let raspberry = Color(hex: 0xC85A83)     // Raspberry Bulkhead
+        static let seaGlass = Color(hex: 0x9CCBC8)      // Fathom Veil / Stacked Faience
+        static let honey = Color(hex: 0xE8B85C)         // Honeyglass Rings
     }
 
     /// Light-mode amber, stored in @AppStorage("accent"). While the stored value
@@ -201,7 +213,13 @@ enum Theme {
             "mint": Preset(top: Color(light: Color(hex: 0xD6E6DE), dark: Color(hex: 0x13201B)),
                            glow: Color(light: Color(hex: 0xBFE0CF, alpha: 0.40), dark: Color(hex: 0x6FB296, alpha: 0.18))),
             "graphite": Preset(top: Color(light: Color(hex: 0xD9D9DD), dark: Color(hex: 0x1C1C20)),
-                               glow: Color(light: Color(hex: 0xC9C9CF, alpha: 0.40), dark: Color(hex: 0x7A7A82, alpha: 0.16)))
+                               glow: Color(light: Color(hex: 0xC9C9CF, alpha: 0.40), dark: Color(hex: 0x7A7A82, alpha: 0.16))),
+            "lilac": Preset(top: Color(light: Color(hex: 0xE7E3F0), dark: Color(hex: 0x211C2A)),
+                            glow: Color(light: Color(hex: 0xB9A9D8, alpha: 0.25), dark: Color(hex: 0x8975B5, alpha: 0.15))),
+            "seaGlass": Preset(top: Color(light: Color(hex: 0xDCEBED), dark: Color(hex: 0x14252A)),
+                               glow: Color(light: Color(hex: 0x9CCBC8, alpha: 0.28), dark: Color(hex: 0x4D9694, alpha: 0.16))),
+            "dusk": Preset(top: Color(light: Color(hex: 0xEAD9CC), dark: Color(hex: 0x241A1A)),
+                           glow: Color(light: Color(hex: 0xF0B27A, alpha: 0.30), dark: Color(hex: 0xC87853, alpha: 0.17)))
         ]
         static let native = Preset(top: Palette.mist, glow: glow)
     }

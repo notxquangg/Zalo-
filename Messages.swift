@@ -159,9 +159,10 @@ struct MessageRow: View, Equatable {
         if let u = m.url, isImage {
             Button { if m.type != "sticker" { actions.openMedia(Viewable(url: u, isVideo: false)) } } label: {
                 CachedImage(url: u, maxPixel: 900)
-                    .aspectRatio(m.aspect ?? 1.33, contentMode: .fit)
-                    .frame(maxWidth: 240)
-                    .background(Color(.systemGray5))
+                    .aspectRatio(m.aspect ?? 1.0, contentMode: .fit)
+                    .frame(maxWidth: m.type == "sticker" ? 164 : 240)
+                    // Stickers keep their source alpha channel: no bubble fill, clipping, or backdrop.
+                    .background(m.type == "sticker" ? Color.clear : Color(.systemGray5))
                     .clipShape(RoundedRectangle(cornerRadius: m.type == "sticker" ? 0 : 18, style: .continuous))
             }
             .buttonStyle(.plain)

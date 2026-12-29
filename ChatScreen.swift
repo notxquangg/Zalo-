@@ -429,6 +429,8 @@ struct ChatView: View {
     @State var composer = ComposerModel()   // a reference we never read here, so typing doesn't redraw the messages
     @State var sheet: ChatSheet?
     @State var pick: PhotosPickerItem?
+    @State var backgroundPick: PhotosPickerItem?
+    @State var backgroundPicker = false
     @State var cutPick: PhotosPickerItem?
     @State var photos = false
     @State var cutouts = false
@@ -537,7 +539,25 @@ struct ChatView: View {
             .onChange(of: ms.last?.id) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: s.isTyping(chat.id)) { _, on in if on { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
         }
-        .background(Color(.systemBackground))
+        .background {
+            if let image = local.chatBackground(chat.id) {
+                Image(uiImage: image).resizable().scaledToFill().ignoresSafeArea()
+                    .overlay(Color(.systemBackground).opacity(0.16))
+                    .clipped()
+            } else {
+                Color(.systemBackground)
+            }
+        }
+        .photosPicker(isPresented: $backgroundPicker, selection: $backgroundPick, matching: .images)
+        .onChange(of: backgroundPick) { _, item in
+            guard let item else { return }
+            Task {
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    local.setChatBackground(chat.id, image: data)
+                }
+                backgroundPick = nil
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerBar(model: composer, chat: chat, title: title, members: members,
                         attach: { sheet = .attach }, sendLater: { sheet = .schedule },
@@ -712,6 +732,8 @@ struct ChatView: View {
             Button("Mark as unread", systemImage: "circle.fill") { Task { await s.markUnread(live); dismiss() } }
             Button("Scheduled messages", systemImage: "clock") { sheet = .scheduled }
             ShareLink("Export chat", item: exportText)
+            Button("Chat background", systemImage: "photo") { backgroundPicker = true }
+            Button("Plain background", systemImage: "rectangle") { local.setChatBackground(chat.id, image: nil) }
             Button("Info", systemImage: "info.circle") { sheet = .info }
             Button("Delete conversation", systemImage: "trash", role: .destructive) { confirmDelete = true }
         } label: { Image(systemName: "ellipsis") }
