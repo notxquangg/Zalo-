@@ -13,3 +13,7 @@
 - There is no documented endpoint in this project for fetching/applying Zalo's chat-wallpaper catalogue. The chat background selector currently supports Plain and a user-selected photo; it cannot import a wallpaper directly from the official Zalo app.
 - The iOS app stores its embedded-core session under this app's own Application Support directory, separate from the official Zalo app's storage. It does not edit the official app's local data. Zalo's server-side device/session policy is outside this app's control, so simultaneous-session behavior cannot be guaranteed by the client.
 - This repository is an iOS SwiftUI project. It does not contain a PC/Windows/macOS app target to modify.
+
+- System/event notifications render as centered native-material cards rather than chat bubbles, with contextual SF Symbols and labels for pin/unpin, reminders, friend activity, and group membership activity when the backend supplies system/event message types.
+- Regular message text highlights @mentions in bold blue and underlines detected HTTP(S) URLs. Attachment links show a small LINK/FILE descriptor and an underlined title.
+- App display name changed to Zalo+; no replacement app icon asset was supplied in this update.

@@ -240,7 +240,7 @@ struct Session: Equatable {
 
     static func message(_ m: [String: Any]) -> Msg {
         let a = m["attachment"] as? [String: Any]
-        let kind = a?["kind"] as? String
+        let kind = a?["kind"] as? String ?? m["type"] as? String
         let url = ((a?["href"] as? String) ?? (a?["thumb"] as? String)).flatMap(URL.init(string:))
         let ts = (m["ts"] as? Double) ?? 0
         var text = m["text"] as? String ?? ""
@@ -259,8 +259,12 @@ struct Session: Equatable {
             Reaction(key: $0["key"] as? String ?? "", emoji: $0["emoji"] as? String ?? "",
                      count: $0["count"] as? Int ?? 1, mine: $0["mine"] as? Bool ?? false)
         }
+        let eventName = (m["event"] as? String ?? m["eventType"] as? String ?? "").lowercased()
+        let eventFlag = (m["isSystem"] as? Bool ?? false) || (m["isEvent"] as? Bool ?? false)
+            || !eventName.isEmpty || ["system", "event", "notification", "reminder", "chat_event"].contains((kind ?? "").lowercased())
+        let messageType = eventFlag ? "system" : (kind ?? "text")
         return Msg(id: m["id"] as? String ?? UUID().uuidString, out: m["isSelf"] as? Bool ?? false, text: text,
-                   type: kind ?? "text", url: url, t: Date(timeIntervalSince1970: ts / 1000),
+                   type: messageType, url: url, t: Date(timeIntervalSince1970: ts / 1000),
                    from: m["fromName"] as? String ?? "", fromID: m["fromId"] as? String ?? "",
                    duration: Int((a?["duration"] as? Double) ?? 0), quote: quote, reactions: reactions,
                    status: m["status"] as? String ?? "", otp: m["otp"] as? String, recalled: recalled,

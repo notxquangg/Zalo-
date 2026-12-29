@@ -104,6 +104,74 @@ struct VoiceBubble: View {
     }
 }
 
+/// Zalo event messages are rendered as compact system cards, not ordinary chat bubbles.
+struct SystemEventCard: View {
+    let message: Msg
+    private var lower: String { message.text.lowercased() }
+    private var symbol: String {
+        if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") { return "pin" }
+        if lower.contains("reminder") || lower.contains("nhắc") { return "calendar" }
+        if lower.contains("friend") || lower.contains("bạn bè") { return "person.2" }
+        if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") { return "person.badge.plus" }
+        if lower.contains("group") || lower.contains("nhóm") { return "person.3" }
+        return "info.circle"
+    }
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Theme.Palette.coral)
+                .frame(width: 28, height: 30)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(AttributedString(message.text))
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if lower.contains("reminder") || lower.contains("nhắc") {
+                    Label("Reminder", systemImage: "clock")
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") {
+                    Text("Pinned message").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") {
+                    Text("Group activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("friend") || lower.contains("bạn bè") {
+                    Text("Friend activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 15).padding(.vertical, 12)
+        .frame(maxWidth: 430, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.10)))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Adds readable emphasis to mentions and underlines URLs in regular message text.
+private func styledMessage(_ source: String) -> AttributedString {
+    var value = AttributedString(source)
+    value.foregroundColor = .primary
+    let ns = source as NSString
+    let urlPattern = #"https?://[^\\s]+"#
+    if let regex = try? NSRegularExpression(pattern: urlPattern) {
+        for match in regex.matches(in: source, range: NSRange(location: 0, length: ns.length)).reversed() {
+            guard let r = Range(match.range, in: value) else { continue }
+            value[r].underlineStyle = .single
+            value[r].foregroundColor = .blue
+        }
+    }
+    let mentionPattern = #"@[\\p{L}\\p{N}_.-]+"#
+    if let regex = try? NSRegularExpression(pattern: mentionPattern) {
+        for match in regex.matches(in: source, range: NSRange(location: 0, length: ns.length)).reversed() {
+            guard let r = Range(match.range, in: value) else { continue }
+            value[r].font = .body.bold()
+            value[r].foregroundColor = .blue
+        }
+    }
+    return value
+}
+
 /// One message. It carries plain values and closures only, so SwiftUI can skip it whenever nothing about it changed.
 struct MessageRow: View, Equatable {
     let m: Msg
@@ -125,8 +193,16 @@ struct MessageRow: View, Equatable {
     var fillColor: Color { m.recalled ? Color(.systemGray6) : (m.out ? Color.accentColor : Color(.systemGray5)) }
     var textColor: Color { m.recalled ? .secondary : (m.out ? .white : .primary) }
     var isImage: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
+    var isSystemEvent: Bool {
+        ["system", "event", "notification", "reminder"].contains(m.type.lowercased())
+    }
 
     var body: some View {
+        if isSystemEvent {
+            SystemEventCard(message: m)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 5)
+        } else {
         HStack(alignment: .bottom, spacing: 6) {
             if m.out { Spacer(minLength: 56) }
             else if group {
@@ -151,6 +227,7 @@ struct MessageRow: View, Equatable {
             if !m.out { Spacer(minLength: 56) }
         }
         .opacity(m.pending ? 0.6 : 1)
+        }
     }
 
     // MARK: pieces
@@ -192,10 +269,19 @@ struct MessageRow: View, Equatable {
     @ViewBuilder var textBubble: some View {
         let label = Group {
             if let u = m.url, !m.recalled {
-                Link(destination: u) { Label(m.text.isEmpty ? "File" : m.text, systemImage: m.type == "file" ? "doc" : "link") }
-                    .tint(m.out ? Color.white : Color.accentColor)
+                VStack(alignment: .leading, spacing: 4) {
+                    Link(destination: u) {
+                        Text(m.text.isEmpty ? "Open link" : m.text)
+                            .underline(true, color: m.out ? .white.opacity(0.9) : .blue)
+                    }
+                    Text(m.type == "file" ? "FILE" : "LINK")
+                        .font(.caption2.weight(.semibold))
+                        .tracking(0.8)
+                        .foregroundStyle(m.out ? Color.white.opacity(0.72) : Color.secondary)
+                }
+                .tint(m.out ? Color.white : Color.blue)
             } else {
-                Text(m.text).italic(m.recalled)
+                Text(styledMessage(m.text)).italic(m.recalled)
             }
         }
         .font(.body).foregroundStyle(textColor)

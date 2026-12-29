@@ -1,4 +1,4 @@
-name: ZaloGlass
+name: ZaloPlus
 options:
   bundleIdPrefix: com.example
 targets:
@@ -12,7 +12,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Zalo Glass
+        CFBundleDisplayName: Zalo+
         UILaunchScreen: {}
         NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         NSCameraUsageDescription: Take photos to send in Zalo chats.
@@ -21,7 +21,7 @@ targets:
         UIBackgroundModes: [audio]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.example.zaloglass
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.zaloplus
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
