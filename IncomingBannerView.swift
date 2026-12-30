@@ -32,40 +32,40 @@ struct IncomingBannerView: View {
 
                         Text("now")
                             .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.Palette.ink2)
                     }
 
                     Text(banner.preview)
                         .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.Palette.ink2)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                 }
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.Palette.ink3)
             }
             .padding(14)
             .background(
-                .regularMaterial,
+                Theme.Palette.glass,
                 in: RoundedRectangle(
-                    cornerRadius: 22,
+                    cornerRadius: Theme.Radius.tile,
                     style: .continuous
                 )
             )
             .overlay {
                 RoundedRectangle(
-                    cornerRadius: 22,
+                    cornerRadius: Theme.Radius.tile,
                     style: .continuous
                 )
                 .strokeBorder(
-                    .white.opacity(0.18),
+                    Theme.Palette.hairline,
                     lineWidth: 0.5
                 )
             }
             .shadow(
-                color: .black.opacity(0.12),
+                color: Theme.Palette.shadow,
                 radius: 16,
                 y: 7
             )

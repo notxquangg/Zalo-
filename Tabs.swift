@@ -196,7 +196,7 @@ struct PersonSheet: View {
             Task { if let d = try? await p.loadTransferable(type: Data.self) { local.setImage("banner-" + key, d) }; bannerPick = nil }
         }
         .presentationCornerRadius(Theme.Radius.heroPanel)
-        .presentationBackground(.regularMaterial)
+        .presentationBackground(Theme.Palette.canvas)
     }
 }
 
@@ -369,14 +369,14 @@ struct GroupInfoSheet: View {
         .task { members = await s.groupMembers(chat.id) }
         .sheet(isPresented: $adding) {
             MemberPicker { ids in Task { await s.addMembers(chat.id, ids) } }
-                .presentationBackground(.regularMaterial)
+                .presentationBackground(Theme.Palette.canvas)
         }
         .confirmationDialog("Leave this group?", isPresented: $leaving, titleVisibility: .visible) {
             Button("Leave group", role: .destructive) { Task { await s.leaveGroup(chat.id); dismiss() } }
             Button("Leave without telling the group", role: .destructive) { Task { await s.leaveGroup(chat.id, silent: true); dismiss() } }
         }
         .presentationCornerRadius(Theme.Radius.heroPanel)
-        .presentationBackground(.regularMaterial)
+        .presentationBackground(Theme.Palette.canvas)
     }
 }
 
@@ -452,7 +452,7 @@ struct PostSheet: View {
             Task { photo = try? await p.loadTransferable(type: Data.self); pick = nil }
         }
         .presentationCornerRadius(Theme.Radius.heroPanel)
-        .presentationBackground(.regularMaterial)
+        .presentationBackground(Theme.Palette.canvas)
     }
 }
 
@@ -600,7 +600,7 @@ struct ContactsView: View {
                 }
             }
             .presentationCornerRadius(Theme.Radius.heroPanel)
-            .presentationBackground(.regularMaterial)
+            .presentationBackground(Theme.Palette.canvas)
         }
     }
 }
@@ -732,7 +732,7 @@ struct ProfileView: View {
                 }
             }
             .sheet(isPresented: $settings) {
-                Settings().presentationCornerRadius(Theme.Radius.heroPanel).presentationBackground(.regularMaterial)
+                Settings().presentationCornerRadius(Theme.Radius.heroPanel).presentationBackground(Theme.Palette.canvas)
             }
             .sheet(isPresented: $editing) { PersonSheet(person: me, isMe: true, onMessage: nil) }
         }

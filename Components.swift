@@ -64,11 +64,8 @@ struct GlassPanel<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            // Content panels use a standard material. Liquid Glass stays on the
-            // functional layer (navigation, toolbars and interactive controls).
-            .background(clear ? AnyShapeStyle(.ultraThinMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
-            .overlay(shape.strokeBorder(Theme.rim, lineWidth: Theme.Rim.width))
-            .shadow(color: Theme.Palette.shadow, radius: Theme.Shadow.radius, x: 0, y: Theme.Shadow.y)
+            // Solid card surface: oat/white fill, hairline stroke, one soft shadow.
+            .glassSurface(shape, clear: clear)
     }
 }
 
@@ -353,35 +350,10 @@ struct Backdrop: View {
             LinearGradient(colors: [p.top.opacity(Theme.Atmosphere.mistAlpha), p.top.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
                 .frame(width: size.width, height: Theme.Atmosphere.mistHeight)
-            // A restrained multi-reference atmosphere: sky blue, lilac and warm horizon
-            // sit behind the material only. The glass remains the foreground material.
+            // One restrained glow in the top-right corner. No other tints.
             RadialGradient(colors: [p.glow, p.glow.opacity(0)], center: .center, startRadius: 0, endRadius: r)
                 .frame(width: r * 2, height: r * 2)
                 .position(x: size.width * Theme.Atmosphere.glowX, y: Theme.Atmosphere.glowY)
-            RadialGradient(colors: [Theme.Palette.cerulean.opacity(0.055), .clear],
-                           center: .center, startRadius: 0, endRadius: r * 0.95)
-                .frame(width: r * 1.9, height: r * 1.9)
-                .position(x: size.width * 0.10, y: size.height * 0.34)
-            RadialGradient(colors: [Theme.Palette.lilac.opacity(0.045), .clear],
-                           center: .center, startRadius: 0, endRadius: r * 0.85)
-                .frame(width: r * 1.7, height: r * 1.7)
-                .position(x: size.width * 0.88, y: size.height * 0.64)
-            LinearGradient(colors: [Theme.Palette.apricot.opacity(0.035), .clear],
-                           startPoint: .bottom, endPoint: .center)
-            LinearGradient(colors: [Theme.Palette.afterglow.opacity(0.55), .clear],
-                           startPoint: .bottom, endPoint: .center)
-            RadialGradient(colors: [Theme.Palette.ember.opacity(0.06), .clear],
-                           center: .center, startRadius: 0, endRadius: r * 0.8)
-                .frame(width: r * 1.6, height: r * 1.6)
-                .position(x: size.width * 0.16, y: size.height * 0.86)
-            RadialGradient(colors: [Theme.Palette.faience.opacity(0.30), .clear],
-                           center: .center, startRadius: 0, endRadius: r * 1.1)
-                .frame(width: r * 2.2, height: r * 2.2)
-                .position(x: size.width * 0.62, y: size.height * 0.98)
-            RadialGradient(colors: [Theme.Palette.honey.opacity(0.10), .clear],
-                           center: .center, startRadius: 0, endRadius: r * 0.45)
-                .frame(width: r * 0.9, height: r * 0.9)
-                .position(x: size.width * 0.82, y: size.height * 0.10)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
@@ -441,11 +413,9 @@ struct NativeTabBar: View {
             row
                 .frame(maxWidth: .infinity)
                 .background {
-                    ZStack {
-                        Rectangle().fill(.ultraThinMaterial)
-                        Rectangle().fill(Theme.Palette.glass)
-                    }
-                    .ignoresSafeArea(edges: .bottom)
+                    Rectangle().fill(Theme.Palette.glass)
+                        .overlay(alignment: .top) { Rectangle().fill(Theme.Palette.hairline).frame(height: Theme.Rim.width) }
+                        .ignoresSafeArea(edges: .bottom)
                 }
         }
     }

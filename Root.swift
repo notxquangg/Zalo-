@@ -122,7 +122,7 @@ struct IncomingMessageBanner: View {
                         Text(notice.chat.name)
                             .font(.subheadline.weight(.semibold)).lineLimit(1)
                         Text(notice.preview.isEmpty ? "New message" : notice.preview)
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                            .font(.subheadline).foregroundStyle(Theme.Palette.ink2).lineLimit(2)
                     }
                     Spacer(minLength: 4)
                 }
@@ -132,15 +132,15 @@ struct IncomingMessageBanner: View {
             .accessibilityLabel("Open conversation with \(notice.chat.name)")
             Button(action: onDismiss) {
                 Image(systemName: "xmark.circle.fill")
-                    .font(.system(size: 19)).foregroundStyle(.secondary)
+                    .font(.system(size: 19)).foregroundStyle(Theme.Palette.ink2)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Dismiss notification")
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.16)))
-        .shadow(color: .black.opacity(0.14), radius: 18, x: 0, y: 8)
+        .background(Theme.Palette.glass, in: RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous).strokeBorder(Theme.Palette.hairline, lineWidth: Theme.Rim.width))
+        .shadow(color: Theme.Palette.shadow, radius: Theme.Shadow.radius, x: 0, y: Theme.Shadow.y)
         .accessibilityElement(children: .contain)
     }
 }
@@ -280,7 +280,7 @@ struct ChatsTab: View {
                 }
             }
             .sheet(isPresented: $newChat) {
-                TargetPicker(title: "New chat", includeFriends: true) { c in openChat = c }.presentationBackground(.regularMaterial)
+                TargetPicker(title: "New chat", includeFriends: true) { c in openChat = c }.presentationBackground(Theme.Palette.canvas)
             }
             .navigationDestination(item: $openChat) { ChatView(chat: $0) }
             .task { await s.loadLabels() }
@@ -290,7 +290,7 @@ struct ChatsTab: View {
                 Button("Cancel", role: .cancel) { newLabelText = "" }
             }
         }
-        .sheet(isPresented: $manageLabels) { LabelsSheet().presentationBackground(.regularMaterial) }
+        .sheet(isPresented: $manageLabels) { LabelsSheet().presentationBackground(Theme.Palette.canvas) }
     }
 }
 

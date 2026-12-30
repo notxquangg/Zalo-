@@ -500,10 +500,10 @@ struct ChatView: View {
 
     @ViewBuilder func footer(_ ms: [Msg]) -> some View {
         if s.sending > 0 {
-            Text("Sending…").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text("Sending…").font(.caption2.weight(.semibold)).foregroundStyle(Theme.Palette.ink2)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         } else if let line = statusLine(ms) {
-            Text(line).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text(line).font(.caption2.weight(.semibold)).foregroundStyle(Theme.Palette.ink2)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         }
         let who = s.typists(chat.id)
@@ -536,17 +536,22 @@ struct ChatView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: ms.last?.id) { _, _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onChange(of: s.isTyping(chat.id)) { _, on in if on { withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } } }
         }
         .background {
             if let image = local.chatBackground(chat.id) {
                 Image(uiImage: image).resizable().scaledToFill().ignoresSafeArea()
-                    .overlay(Color(.systemBackground).opacity(0.16))
+                    .overlay(Theme.Palette.canvas.opacity(0.16))
                     .clipped()
             } else {
-                Color(.systemBackground)
+                Theme.Palette.canvas
             }
+        }
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [Theme.Palette.canvas, Theme.Palette.canvas.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 56)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
         }
         .photosPicker(isPresented: $backgroundPicker, selection: $backgroundPick, matching: .images)
         .onChange(of: backgroundPick) { _, item in
@@ -652,7 +657,7 @@ struct ChatView: View {
             }
             .presentationCornerRadius(Theme.Radius.heroPanel)
             .presentationDragIndicator(.hidden)
-            .presentationBackground(.regularMaterial)
+            .presentationBackground(Theme.Palette.canvas)
         }
     }
 
@@ -710,7 +715,7 @@ struct ChatView: View {
                 Portrait(id: chat.id, name: chat.name, url: chat.avatar, size: 30)
                 HStack(spacing: 2) {
                     Text(title).font(.caption2).lineLimit(1)
-                    Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").font(.system(size: 7, weight: .bold)).foregroundStyle(Theme.Palette.ink2)
                 }
             }
             .foregroundStyle(.primary)

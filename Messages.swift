@@ -47,7 +47,7 @@ struct StampLabel: View {
         let day = cal.isDateInToday(date) ? "Today" : cal.isDateInYesterday(date) ? "Yesterday"
             : date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
         (Text(day).bold() + Text(" " + date.formatted(date: .omitted, time: .shortened)))
-            .font(.caption2).foregroundStyle(.secondary)
+            .font(.caption2).foregroundStyle(Theme.Palette.ink2)
             .frame(maxWidth: .infinity).padding(.top, 14).padding(.bottom, 4)
     }
 }
@@ -60,7 +60,7 @@ struct TypingBubble: View {
             if !names.isEmpty {
                 Text(names.count > 2 ? "\(names[0]) and \(names.count - 1) others are typing" :
                         names.count == 2 ? "\(names[0]) and \(names[1]) are typing" : "\(names[0]) is typing")
-                    .font(.caption).foregroundStyle(.secondary).padding(.leading, 12)
+                    .font(.caption).foregroundStyle(Theme.Palette.ink2).padding(.leading, 12)
             }
             HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { i in
@@ -70,7 +70,7 @@ struct TypingBubble: View {
                 }
             }
             .padding(.vertical, 12).padding(.leading, 20).padding(.trailing, 14)
-            .background(BubbleShape(out: false).fill(Color(.systemGray5)))
+            .background(BubbleShape(out: false).fill(Theme.Palette.well))
         }
         .onAppear { on = true }
         .accessibilityLabel(names.isEmpty ? "Typing" : names.joined(separator: ", ") + " typing")
@@ -94,10 +94,10 @@ struct VoiceBubble: View {
                 }
                 Text(duration).font(.caption.monospacedDigit())
             }
-            .foregroundStyle(m.out ? Color.white : Color.primary)
+            .foregroundStyle(m.out ? Theme.Palette.onGlow : Theme.Palette.ink)
             .padding(.vertical, 9).padding(.leading, m.out ? 14 : 19).padding(.trailing, m.out ? 19 : 14)
-            .background { if tail { BubbleShape(out: m.out).fill(m.out ? Color.accentColor : Color(.systemGray5)) }
-                          else { RoundedRectangle(cornerRadius: 18, style: .continuous).fill(m.out ? Color.accentColor : Color(.systemGray5)) } }
+            .background { if tail { BubbleShape(out: m.out).fill(m.out ? Theme.Palette.tint : Theme.Palette.well) }
+                          else { RoundedRectangle(cornerRadius: Theme.Radius.ribbon + 10, style: .continuous).fill(m.out ? Theme.Palette.tint : Theme.Palette.well) } }
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Voice message, \(duration)")
@@ -129,21 +129,21 @@ struct SystemEventCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if lower.contains("reminder") || lower.contains("nhắc") {
                     Label("Reminder", systemImage: "clock")
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .font(.caption.weight(.medium)).foregroundStyle(Theme.Palette.ink2)
                 } else if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") {
-                    Text("Pinned message").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text("Pinned message").font(.caption.weight(.medium)).foregroundStyle(Theme.Palette.ink2)
                 } else if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") {
-                    Text("Group activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text("Group activity").font(.caption.weight(.medium)).foregroundStyle(Theme.Palette.ink2)
                 } else if lower.contains("friend") || lower.contains("bạn bè") {
-                    Text("Friend activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    Text("Friend activity").font(.caption.weight(.medium)).foregroundStyle(Theme.Palette.ink2)
                 }
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 15).padding(.vertical, 12)
         .frame(maxWidth: 430, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.10)))
+        .background(Theme.Palette.glass, in: RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous).strokeBorder(Theme.Palette.hairline, lineWidth: Theme.Rim.width))
         .accessibilityElement(children: .combine)
     }
 }
@@ -196,7 +196,7 @@ struct MessageRow: View, Equatable {
         [("heart", "❤️"), ("like", "👍"), ("haha", "😆"), ("wow", "😮"), ("cry", "😭"), ("angry", "😡")]
 
     var fillColor: Color { m.recalled ? Theme.Palette.well : (m.out ? Theme.Palette.tint : Theme.Palette.well) }
-    var textColor: Color { m.recalled ? .secondary : (m.out ? .white : .primary) }
+    var textColor: Color { m.recalled ? Theme.Palette.ink2 : (m.out ? Theme.Palette.onGlow : Theme.Palette.ink) }
     var isImage: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
     var isSystemEvent: Bool {
         ["system", "event", "notification", "reminder"].contains(m.type.lowercased())
@@ -215,7 +215,7 @@ struct MessageRow: View, Equatable {
                 else { Color.clear.frame(width: 28, height: 28) }
             }
             VStack(alignment: m.out ? .trailing : .leading, spacing: 2) {
-                if let name { Text(name).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 12) }
+                if let name { Text(name).font(.caption).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, 12) }
                 if let q = m.quote { quote(q) }
                 bubble
                     .overlay(alignment: m.out ? .topLeading : .topTrailing) { reactionBadge }
@@ -224,7 +224,7 @@ struct MessageRow: View, Equatable {
                 if let code = m.otp {
                     Button { actions.copyText(code) } label: {
                         Label("Copy \(code)", systemImage: "doc.on.doc").font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 7).background(Capsule().fill(Color(.systemGray5)))
+                            .padding(.horizontal, 12).padding(.vertical, 7).background(Capsule().fill(Theme.Palette.well))
                     }
                     .buttonStyle(.plain)
                 }
@@ -244,14 +244,14 @@ struct MessageRow: View, Equatable {
                     .aspectRatio(m.aspect ?? 1.0, contentMode: .fit)
                     .frame(maxWidth: m.type == "sticker" ? 164 : 240)
                     // Stickers keep their source alpha channel: no bubble fill, clipping, or backdrop.
-                    .background(m.type == "sticker" ? Color.clear : Color(.systemGray5))
+                    .background(m.type == "sticker" ? Color.clear : Theme.Palette.well)
                     .clipShape(RoundedRectangle(cornerRadius: m.type == "sticker" ? 0 : 18, style: .continuous))
             }
             .buttonStyle(.plain)
         } else if m.type == "video", let u = m.url {
             Button { actions.openMedia(Viewable(url: u, isVideo: true)) } label: {
                 ZStack {
-                    Color(.systemGray5)
+                    Theme.Palette.well
                     CachedImage(url: m.thumb, maxPixel: 700)
                     Image(systemName: "play.fill").font(.system(size: 20)).foregroundStyle(.white)
                         .frame(width: 48, height: 48).background(.black.opacity(0.45), in: Circle())
@@ -277,14 +277,14 @@ struct MessageRow: View, Equatable {
                 VStack(alignment: .leading, spacing: 4) {
                     Link(destination: u) {
                         Text(m.text.isEmpty ? "Open link" : m.text)
-                            .underline(true, color: m.out ? .white.opacity(0.9) : .blue)
+                            .underline(true, color: m.out ? Theme.Palette.onGlow.opacity(0.85) : Theme.Palette.iris)
                     }
                     Text(m.type == "file" ? "FILE" : "LINK")
                         .font(.caption2.weight(.semibold))
                         .tracking(0.8)
-                        .foregroundStyle(m.out ? Color.white.opacity(0.72) : Color.secondary)
+                        .foregroundStyle(m.out ? Theme.Palette.onGlow.opacity(0.7) : Theme.Palette.ink2)
                 }
-                .tint(m.out ? Color.white : Color.blue)
+                .tint(m.out ? Theme.Palette.onGlow : Theme.Palette.iris)
             } else {
                 Text(styledMessage(m.text)).italic(m.recalled)
             }
@@ -296,16 +296,16 @@ struct MessageRow: View, Equatable {
         } else {
             label.padding(.vertical, 7).padding(.horizontal, 12)
                 .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(fillColor))
-                .overlay { if m.recalled { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color(.systemGray4), lineWidth: 0.5) } }
+                .overlay { if m.recalled { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.Palette.hairline, lineWidth: Theme.Rim.width) } }
                 .padding(m.out ? .trailing : .leading, 5)
         }
     }
 
     func quote(_ q: Quote) -> some View {
-        Text(q.text).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+        Text(q.text).font(.footnote).foregroundStyle(Theme.Palette.ink2).lineLimit(2)
             .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(.systemGray6)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color(.systemGray4), lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.Palette.well))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.Palette.hairline, lineWidth: Theme.Rim.width))
             .padding(m.out ? .trailing : .leading, 5)
     }
 
@@ -314,8 +314,8 @@ struct MessageRow: View, Equatable {
         if !m.reactions.isEmpty {
             Text(m.reactions.map { $0.count > 1 ? "\($0.emoji)\($0.count)" : $0.emoji }.joined(separator: " "))
                 .font(.footnote).padding(.horizontal, 8).padding(.vertical, 3)
-                .background(Capsule().fill(Color(.systemBackground)))
-                .overlay(Capsule().stroke(Color(.systemGray4), lineWidth: 0.5))
+                .background(Capsule().fill(Theme.Palette.glass))
+                .overlay(Capsule().stroke(Theme.Palette.hairline, lineWidth: Theme.Rim.width))
                 .offset(x: m.out ? -8 : 8, y: -12)
         }
     }
@@ -403,7 +403,7 @@ struct ComposerBar: View {
                         ForEach(mentionChoices) { p in
                             Button { pickMention(p) } label: {
                                 Text("@" + p.name).font(.subheadline).padding(.horizontal, 12).padding(.vertical, 7)
-                                    .background(Capsule().fill(Color(.systemGray5)))
+                                    .background(Capsule().fill(Theme.Palette.well))
                             }
                             .buttonStyle(.plain)
                         }
@@ -412,14 +412,14 @@ struct ComposerBar: View {
             }
             if let r = model.replyTo {
                 HStack(spacing: 8) {
-                    Rectangle().fill(Color(.systemGray3)).frame(width: 2)
+                    Rectangle().fill(Theme.Palette.hairline).frame(width: 2)
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Replying to " + (r.out ? "yourself" : (r.from.isEmpty ? title : r.from))).font(.caption.weight(.semibold))
                         Text(r.text).font(.footnote).lineLimit(1)
                     }
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.Palette.ink2)
                     Spacer()
-                    Button { model.replyTo = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    Button { model.replyTo = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.Palette.ink2) }
                         .buttonStyle(.plain).accessibilityLabel("Cancel reply")
                 }
                 .padding(.horizontal, 12).frame(height: 40)
@@ -437,17 +437,17 @@ struct ComposerBar: View {
     var field: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Button(action: attach) {
-                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "plus").font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.Palette.ink2)
                     .frame(width: 40, height: 40).glassSurface(Circle())
             }
             .buttonStyle(PressStyle()).accessibilityLabel("Attach")
             HStack(alignment: .bottom, spacing: 4) {
-                TextField("", text: $model.text, prompt: Text("Message").foregroundStyle(.secondary), axis: .vertical)
+                TextField("", text: $model.text, prompt: Text("Message").foregroundStyle(Theme.Palette.ink2), axis: .vertical)
                     .lineLimit(1...5).padding(.vertical, 9)
                 if !trimmed.isEmpty {
                     Button(action: submit) {
-                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 30, height: 30).background(Color.accentColor, in: Circle())
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.Palette.canvas)
+                            .frame(width: 30, height: 30).background(Theme.Palette.tint, in: Circle())
                     }
                     .buttonStyle(PressStyle()).padding(.bottom, 5).accessibilityLabel("Send")
                     .contextMenu { Button("Send later…", systemImage: "clock", action: sendLater) }
@@ -455,7 +455,7 @@ struct ComposerBar: View {
                     Button {
                         rec.start { ok in if !ok { micDenied() } }
                     } label: {
-                        Image(systemName: "mic.fill").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 30, height: 40)
+                        Image(systemName: "mic.fill").font(.system(size: 17)).foregroundStyle(Theme.Palette.ink2).frame(width: 30, height: 40)
                     }
                     .buttonStyle(PressStyle()).accessibilityLabel("Record voice message")
                 }
@@ -468,19 +468,19 @@ struct ComposerBar: View {
     var recordingBar: some View {
         HStack(spacing: 8) {
             Button { rec.cancel() } label: {
-                Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 40, height: 40).glassSurface(Circle())
+                Image(systemName: "trash").font(.system(size: 17)).foregroundStyle(Theme.Palette.ink2).frame(width: 40, height: 40).glassSurface(Circle())
             }
             .buttonStyle(PressStyle()).accessibilityLabel("Discard")
             HStack(spacing: 8) {
                 Circle().fill(Color.red).frame(width: 8, height: 8)
                 Text(mmss(rec.seconds)).font(.body.monospacedDigit())
                 Spacer()
-                Text("Recording").font(.footnote).foregroundStyle(.secondary)
+                Text("Recording").font(.footnote).foregroundStyle(Theme.Palette.ink2)
             }
             .padding(.horizontal, 14).frame(height: 40).glassSurface(Capsule())
             Button { if let u = rec.finish() { sendVoice(u) } } label: {
-                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).background(Color.accentColor, in: Circle())
+                Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.Palette.canvas)
+                    .frame(width: 40, height: 40).background(Theme.Palette.tint, in: Circle())
             }
             .buttonStyle(PressStyle()).accessibilityLabel("Send voice message")
         }
