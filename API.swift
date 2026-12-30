@@ -24,6 +24,17 @@ struct Chat: Identifiable, Hashable {
 struct Reaction: Hashable { let key: String; let emoji: String; let count: Int; let mine: Bool }
 struct Quote: Hashable { let id: String; let from: String; let text: String }
 struct SearchHit: Identifiable { let id: String; let chat: Chat; let message: Msg }
+struct IncomingBanner: Identifiable, Equatable {
+    let id: String
+    let chat: Chat
+    let title: String
+    let preview: String
+}
+struct IncomingNotice: Identifiable {
+    let id: String
+    let chat: Chat
+    let preview: String
+}
 struct FoundUser: Equatable { let id: String; let name: String; let avatar: URL?; let isFriend: Bool; let requested: Bool }
 
 struct PollOption: Identifiable, Hashable { let id: Int; let text: String; let votes: Int; let voted: Bool }
@@ -85,14 +96,6 @@ struct Session: Equatable {
     var ownID: String?
 }
 
-/// In-app notification banner shown when a message arrives while the app is active.
-struct IncomingBanner: Identifiable, Equatable {
-    let id: String
-    let chat: Chat
-    let title: String
-    let preview: String
-}
-
 @MainActor final class Store: ObservableObject {
     @Published var chats: [Chat] = []
     @Published var msgs: [Msg] = []
@@ -110,12 +113,14 @@ struct IncomingBanner: Identifiable, Equatable {
     @Published var sending = 0
     @Published var profiles: [String: ProfileInfo] = [:]   // "me" or a user id
     @Published var toast: String?
+    @Published var incomingNotice: IncomingNotice?
     @Published var error: String?
-    @Published var incomingBanner: IncomingBanner?
     var current: Chat?
     private var kinds: [String: String] = [:]
     private var seen: [String: String] = [:]   // thread id → last message id already notified
     private var primed = false
+    private var refreshInFlight = false
+    private var refreshAgain = false
 
     /// True only when a remote server URL is set; otherwise the core runs inside the app.
     var remote: Bool { !(UserDefaults.standard.string(forKey: "base") ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
@@ -193,7 +198,12 @@ struct IncomingBanner: Identifiable, Equatable {
 
     func boot() async {
         await refreshStatus()
-        if !needsLogin { await loadChats(); await loadAliases() }
+        guard !needsLogin else { return }
+        // Reconnect the app-owned Zalo core on every launch, then hydrate the latest
+        // conversation list. This does not require opening the official Zalo app.
+        _ = try? await call("/api/reconnect", method: "POST")
+        await loadChats()
+        await loadAliases()
     }
 
     /// Coming back to the app: restart the live connection so anything missed is delivered right away.
@@ -306,67 +316,42 @@ struct IncomingBanner: Identifiable, Equatable {
         } catch { fail(error) }
     }
 
-    /// A local notification for every new incoming message (except in the chat you're looking at).
-    /// When the app is in the foreground the message shows as an in-app banner instead.
+    /// Routes new incoming messages to an in-app banner while active, or a system
+    /// notification while backgrounded. Never interrupts the conversation being viewed.
     private func notify(_ list: [Chat]) {
+        let active = UIApplication.shared.applicationState == .active
         if primed {
-            for c in list {
-                guard !c.lastOut,
-                      !c.lastID.isEmpty,
-                      seen[c.id] != c.lastID,
-                      !c.muted else {
-                    continue
-                }
-
-                let isViewingChat =
-                    current?.id == c.id &&
-                    UIApplication.shared.applicationState == .active
-
-                guard !isViewingChat else {
-                    continue
-                }
-
+            for c in list where !c.lastOut && !c.lastID.isEmpty && seen[c.id] != c.lastID && !c.muted {
+                if active && current?.id == c.id { continue }
                 let who = Local.shared.name(c.id, c.name)
-
-                let preview = c.isGroup && !c.lastFrom.isEmpty
-                    ? "\(c.lastFrom): \(c.last)"
-                    : c.last
-
-                if UIApplication.shared.applicationState == .active {
-                    incomingBanner = IncomingBanner(
-                        id: c.lastID,
-                        chat: c,
-                        title: who,
-                        preview: preview
-                    )
+                let body = c.isGroup && !c.lastFrom.isEmpty ? "\(c.lastFrom): \(c.last)" : c.last
+                if active {
+                    withAnimation(.snappy(duration: 0.25)) {
+                        incomingNotice = IncomingNotice(id: c.lastID, chat: c, preview: body)
+                    }
                 } else {
-                    Notifier.shared.post(
-                        title: who,
-                        body: preview,
-                        thread: c.id,
-                        kind: c.kind
-                    )
+                    Notifier.shared.post(title: who, body: body, thread: c.id, kind: c.kind)
                 }
             }
         }
-
-        for c in list {
-            seen[c.id] = c.lastID
-        }
-
+        for c in list { seen[c.id] = c.lastID }
         primed = true
-
-        let unread = list
-            .filter { !$0.muted }
-            .reduce(0) { $0 + $1.unread }
-
-        Notifier.shared.badge(unread)
+        Notifier.shared.badge(list.filter { !$0.muted }.reduce(0) { $0 + $1.unread })
     }
 
+    func dismissIncoming(_ id: String) {
+        if incomingNotice?.id == id { incomingNotice = nil }
+    }
+
+    private var openGeneration = 0
+
     func open(_ c: Chat, markRead: Bool = true) async {
+        openGeneration += 1
+        let generation = openGeneration
         current = c; kinds[c.id] = c.kind
         do {
             let j = try await call(thread(c.id) + "/messages", query: [URLQueryItem(name: "limit", value: "200")]) as? [String: Any]
+            guard generation == openGeneration, current?.id == c.id else { return }
             let fresh = (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t < $1.t }
             // keep not-yet-confirmed messages visible until Zalo returns them
             let waiting = msgs.filter { m in m.pending && !fresh.contains { f in f.out && f.text == m.text && abs(f.t.timeIntervalSince(m.t)) < 120 } }
@@ -581,17 +566,22 @@ struct IncomingBanner: Identifiable, Equatable {
 
     /// Handles one live event from the core.
     func handle(event json: String) async {
-        if let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-           (o["type"] as? String) == "typing" {
-            if let tid = o["threadId"] as? String, let uid = o["uid"] as? String, uid != session.ownID {
-                if let n = o["name"] as? String, !n.isEmpty { typistNames[uid] = n }
+        guard let data = json.data(using: .utf8),
+              let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            await refreshSoon()
+            return
+        }
+        if (event["type"] as? String) == "typing" {
+            if let tid = event["threadId"] as? String, let uid = event["uid"] as? String, uid != session.ownID {
+                if let n = event["name"] as? String, !n.isEmpty { typistNames[uid] = n }
                 typing[tid, default: [:]][uid] = Date()
                 try? await Task.sleep(for: .seconds(6))
                 expireTyping(tid, uid)
             }
             return
         }
-        await refreshSoon()
+        let threadID = (event["threadId"] as? String) ?? (event["chatId"] as? String)
+        await refreshSoon(threadID: threadID)
     }
 
     func findUser(phone: String) async -> FoundUser? {
@@ -847,18 +837,24 @@ struct IncomingBanner: Identifiable, Equatable {
     // MARK: Live updates
 
     private var hooked = false
-    private var pending = false
 
-    /// Runs on every change event from the core; refreshes at most every 0.15 s.
-    func refreshSoon() async {
-        guard !pending else { return }
-        pending = true
-        try? await Task.sleep(for: .milliseconds(150))
-        pending = false
-        await refreshStatus()
-        guard !needsLogin else { return }
-        await loadChats()
-        if let c = current { await open(c, markRead: false) }
+    /// Coalesces bursts of core events. Status is not fetched for every message;
+    /// only the thread that changed is reloaded, avoiding repeated full-screen updates.
+    func refreshSoon(threadID: String? = nil) async {
+        if refreshInFlight { refreshAgain = true; return }
+        refreshInFlight = true
+        defer { refreshInFlight = false }
+        var changedThread = threadID
+        repeat {
+            refreshAgain = false
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !needsLogin else { return }
+            await loadChats()
+            if let c = current, changedThread == nil || changedThread == c.id {
+                await open(c, markRead: false)
+            }
+            changedThread = nil
+        } while refreshAgain && !Task.isCancelled
     }
 
     func live() async {

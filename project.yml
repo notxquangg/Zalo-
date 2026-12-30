@@ -2,16 +2,15 @@ name: ZaloPlus
 options:
   bundleIdPrefix: com.example
 targets:
-  ZaloGlass:
+  ZaloPlus:
     type: application
     platform: iOS
     deploymentTarget: "17.4"
     sources:
       - path: .
         includes: ["*.swift"]
+    resources:
       - path: Assets.xcassets
-        buildPhase: resources
-        excludes: ["**/*.json", "**/*.png"]
     info:
       path: Info.plist
       properties:

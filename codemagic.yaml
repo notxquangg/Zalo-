@@ -2,7 +2,7 @@
 # Docs: https://docs.codemagic.io/yaml-basic-configuration/yaml-getting-started/
 workflows:
   ios-unsigned:
-    name: ZaloGlass unsigned IPA
+    name: Zalo+ unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -91,7 +91,7 @@ workflows:
 
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry ZaloGlass.ipa Payload
+          zip -qry ZaloPlus.ipa Payload
 
     artifacts:
-      - ZaloGlass.ipa
+      - ZaloPlus.ipa

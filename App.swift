@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 
-@main struct ZaloGlassApp: App {
+@main struct ZaloPlusApp: App {
     init() { Notifier.shared.setup() }
     var body: some Scene { WindowGroup { Root() } }
 }
@@ -37,8 +37,12 @@ struct Settings: View {
     enum Focus { case url, key }
     @AppStorage("base") var base = ""
     @AppStorage("key") var key = ""
+    @AppStorage("bgKind") var kind = "system"
+    @AppStorage("bgColor") var bgColor = Theme.defaultBackdropColor
+    @AppStorage("bgRev") var rev = 0
     @AppStorage("appearance") var appearance = "system"
     @ObservedObject var local = Local.shared
+    @State var chatBgPick: PhotosPickerItem?
     @AppStorage("fontDesign") var design = "default"
     @AppStorage("fontScale") var fontScale = 3
     @AppStorage("tabStyle") var tabStyle = "float"
@@ -48,7 +52,7 @@ struct Settings: View {
     @AppStorage("keepAlive") var keepAlive = false
     @AppStorage("readReceipts") var readReceipts = true
     @AppStorage("sendTyping") var sendTyping = true
-    @State var chatBgPick: PhotosPickerItem?
+    @State var bgPick: PhotosPickerItem?
     @FocusState var focus: Focus?
     @EnvironmentObject var s: Store
 
@@ -58,6 +62,7 @@ struct Settings: View {
         return "Copy older messages from the Zalo app on your phone"
     }
 
+    static let backgrounds = ["system", "ocean", "sunset", "mint", "graphite", "lilac", "seaGlass", "dusk", "color", "photo"]
     static let designs = ["default", "rounded", "serif", "mono"]
 
     var body: some View {
@@ -73,16 +78,33 @@ struct Settings: View {
                             Text("Dark").tag("dark")
                         }
                     }
-                    RowSeparator()
-                    Row(title: "Accent color") { RowGlyph(symbol: "paintpalette") } trailing: {
-                        ColorPicker("Accent color", selection: $accent).labelsHidden()
+                }
+
+                group("Background") {
+                    menuRow("photo.on.rectangle", "Style", value: kind == "system" ? "Plain" : kind.capitalized) {
+                        Picker("Style", selection: $kind) {
+                            ForEach(Self.backgrounds, id: \.self) { Text($0 == "system" ? "Plain" : $0.capitalized).tag($0) }
+                        }
+                    }
+                    if kind == "color" {
+                        RowSeparator()
+                        Row(title: "Color") { RowGlyph(symbol: "paintbrush") } trailing: {
+                            ColorPicker("Color", selection: $bgColor).labelsHidden()
+                        }
+                    }
+                    if kind == "photo" {
+                        RowSeparator()
+                        PhotosPicker(selection: $bgPick, matching: .images) {
+                            Row(title: "Choose photo") { RowGlyph(symbol: "photo") } trailing: { ChevronGlyph() }
+                        }
+                        .buttonStyle(PressStyle(scale: 1))
                     }
                 }
 
-                group("Chat background") {
+                group("Chat backgrounds") {
                     PhotosPicker(selection: $chatBgPick, matching: .images) {
                         Row(title: "General background",
-                            sub: local.generalBackground ? "Behind every chat" : "One photo behind all chats") {
+                            sub: local.generalBackground ? "Behind chats without a custom background" : "One photo for chats without their own background") {
                             RowGlyph(symbol: "photo.on.rectangle")
                         } trailing: { ChevronGlyph() }
                     }
@@ -118,6 +140,10 @@ struct Settings: View {
                     }
                     RowSeparator()
                     toggleRow("character.textbox", "Show labels", isOn: $tabLabels)
+                    RowSeparator()
+                    Row(title: "Accent color") { RowGlyph(symbol: "paintpalette") } trailing: {
+                        ColorPicker("Accent color", selection: $accent).labelsHidden()
+                    }
                 }
 
                 group("Photos") {
@@ -185,10 +211,18 @@ struct Settings: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Backdrop())
+        .onChange(of: bgPick) { _, p in
+            Task {
+                if let d = try? await p?.loadTransferable(type: Data.self), let small = Store.fit(d, maxBytes: 400_000) {
+                    try? small.write(to: Backdrop.url); kind = "photo"; rev += 1
+                }
+                bgPick = nil
+            }
+        }
         .onChange(of: chatBgPick) { _, p in
             Task {
-                if let d = try? await p?.loadTransferable(type: Data.self) {
-                    local.setGeneralBackground(d)
+                if let data = try? await p?.loadTransferable(type: Data.self) {
+                    local.setGeneralBackground(data)
                 }
                 chatBgPick = nil
             }

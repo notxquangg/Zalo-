@@ -104,26 +104,54 @@ struct VoiceBubble: View {
     }
 }
 
-/// Zalo event messages become one of the FusionCards, picked by what the text says.
+/// Zalo event messages are rendered as compact system cards, not ordinary chat bubbles.
 struct SystemEventCard: View {
     let message: Msg
-
+    private var lower: String { message.text.lowercased() }
+    private var symbol: String {
+        if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") { return "pin" }
+        if lower.contains("reminder") || lower.contains("nhắc") { return "calendar" }
+        if lower.contains("friend") || lower.contains("bạn bè") { return "person.2" }
+        if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") { return "person.badge.plus" }
+        if lower.contains("group") || lower.contains("nhóm") { return "person.3" }
+        return "info.circle"
+    }
     var body: some View {
-        switch EventKind(message.text) {
-        case .reminder: ReminderCard(text: message.text)
-        case .pin:      PinnedCard(text: message.text)
-        case .friend:   FriendCard(text: message.text)
-        case .group:    GroupCard(text: message.text)
-        case .plain:    PlainEventCard(text: message.text)
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(Theme.Palette.coral)
+                .frame(width: 28, height: 30)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(AttributedString(message.text))
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if lower.contains("reminder") || lower.contains("nhắc") {
+                    Label("Reminder", systemImage: "clock")
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") {
+                    Text("Pinned message").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") {
+                    Text("Group activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                } else if lower.contains("friend") || lower.contains("bạn bè") {
+                    Text("Friend activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 15).padding(.vertical, 12)
+        .frame(maxWidth: 430, alignment: .leading)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.10)))
+        .accessibilityElement(children: .combine)
     }
 }
 
-/// Compiled once: the formatter runs for every visible bubble, so rebuilding the
-/// patterns per row was a measurable scroll cost.
 private enum MessagePatterns {
-    static let url = try? NSRegularExpression(pattern: #"https?://[^\\s]+"#)
-    static let mention = try? NSRegularExpression(pattern: #"@[\\p{L}\\p{N}_.-]+"#)
+    // Compile once instead of rebuilding regular expressions for every rendered message row.
+    static let url = try? NSRegularExpression(pattern: #"https?://[^\s]+"#)
+    static let mention = try? NSRegularExpression(pattern: #"@[\p{L}\p{N}_.-]+"#)
 }
 
 /// Adds readable emphasis to mentions and underlines URLs in regular message text.
@@ -167,7 +195,7 @@ struct MessageRow: View, Equatable {
     static let reactions: [(key: String, emoji: String)] =
         [("heart", "❤️"), ("like", "👍"), ("haha", "😆"), ("wow", "😮"), ("cry", "😭"), ("angry", "😡")]
 
-    var fillColor: Color { m.recalled ? Color(.systemGray6) : (m.out ? Color.accentColor : Color(.systemGray5)) }
+    var fillColor: Color { m.recalled ? Theme.Palette.well : (m.out ? Theme.Palette.tint : Theme.Palette.well) }
     var textColor: Color { m.recalled ? .secondary : (m.out ? .white : .primary) }
     var isImage: Bool { m.url != nil && ["photo", "image", "sticker", "gif"].contains(m.type) }
     var isSystemEvent: Bool {

@@ -503,8 +503,7 @@ struct ChatView: View {
             Text("Sending…").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         } else if let line = statusLine(ms) {
-            Text(line).font(.caption2.weight(.semibold))
-                .foregroundStyle(line.hasPrefix("Read") || line.hasPrefix("Seen") ? Theme.Palette.pine : .secondary)
+            Text(line).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         }
         let who = s.typists(chat.id)

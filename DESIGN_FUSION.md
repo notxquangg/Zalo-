@@ -13,12 +13,12 @@ and keeps the original app features and navigation intact.
 | Moulted Vane | Unframed media and true-size image presentation; specimen-like media detail |
 | Aubergine Mobile | Soft lilac atmosphere and shape-led status cues |
 | Apricot Voronoi | Calm cartographic grouping and value-led colour |
-| Lilac Windowseat | Lilac ambient tint, oval media crops, restrained marigold highlight |
-| Maple Icehouse | Surface-aware dividers and strong but quiet geometry |
-| Cerulean Taxiway | Sky-to-white depth, navy legibility, blue wayfinding/status semantics |
-| Garnet Whorl | Dark garnet depth and warm cream contrast in dark appearance |
+| Lilac Windowseat | Oval window frames whose pull-down blind works as a progress gauge; marigold reserved for the one action |
+| Maple Icehouse | Data painted onto a true-proportion top-down surface; expanded heavy numerals only on that surface; markings as dividers |
+| Cerulean Taxiway | Sign-yellow plates with black condensed text for "you are here / go here"; solid = done, dotted = ahead; hour-coloured bands |
+| Garnet Whorl | Dark garnet depth; one glowing line whose width and brightness are the data; cream capsule as the single action |
 | Porcelain Squall | Fine contour texture language and ultramarine information accents |
-| Chartbuff Skerry | Nautical linework, buff/sea-glass neutral detail, route semantics |
+| Chartbuff Skerry | Magenta reserved for the user's own layer, always cased in white; serif only inside the map |
 | Fathom Veil | Translucent sea-glass layers and dusk-blue atmosphere |
 | Periwinkle Oval | Rounded progress forms and periwinkle data accents |
 | Tangerine Daybars | Compact colour blocks for meaningful status, never decorative noise |
@@ -30,10 +30,10 @@ and keeps the original app features and navigation intact.
 | Afterglow Ridges | Dusk gradients and warm horizon tones behind glass |
 | Lastlight Towpath | Deep-pine dark palette and warm cream text |
 | Horizon Sliver | Night-sky gradient and tapered highlight language |
-| Moss Rollerblind | Moss dark surfaces and soft ribbed/tonal layering |
-| Honeyglass Rings | Luminous honey/sea-glass nodes and hairline orbital geometry |
-| Frost Contour | Frost-blue map depth, stitched-route red and frosted sheets |
-| Skerry Relief | Shaded-relief layering, sea-glass neutrals and vermilion route semantics |
+| Moss Rollerblind | Blind hem as time left over a dusk sky; apricot only for deadlines and lateness; huge medium rounded numbers |
+| Honeyglass Rings | Honey/mint/ember blobs glowing only as light, hairline rings and node chips; lowercase mono for codes |
+| Frost Contour | Five-step steepness ramp slicing bars and profiles; stitched red track; frosted sheet over the map |
+| Skerry Relief | Shaded relief with stepped water bands and strata blocks; serif for names, sans for facts; vermilion only for route/now; one height field feeds every view |
 
 ## Rules that preserve cohesion
 
@@ -61,11 +61,42 @@ adding future animated decoration.
 ## Source references
 
 All 25 DESIGN.md references were opened from Stringers:
-- [Native](https://stringers.io/styles/cards/native.md) · [reference image](https://stringers.io/styles/refs/native.jpg)\n- [Moulted Vane](https://stringers.io/styles/cards/moulted-vane.md) · [reference image](https://stringers.io/styles/refs/moulted-vane.jpg)\n- [Aubergine Mobile](https://stringers.io/styles/cards/aubergine-mobile.md) · [reference image](https://stringers.io/styles/refs/aubergine-mobile.jpg)\n- [Apricot Voronoi](https://stringers.io/styles/cards/apricot-voronoi.md) · [reference image](https://stringers.io/styles/refs/apricot-voronoi.jpg)\n- [Lilac Windowseat](https://stringers.io/styles/cards/lilac-windowseat.md) · [reference image](https://stringers.io/styles/refs/lilac-windowseat.jpg)\n- [Maple Icehouse](https://stringers.io/styles/cards/maple-icehouse.md) · [reference image](https://stringers.io/styles/refs/maple-icehouse.jpg)\n- [Cerulean Taxiway](https://stringers.io/styles/cards/cerulean-taxiway.md) · [reference image](https://stringers.io/styles/refs/cerulean-taxiway.jpg)\n- [Garnet Whorl](https://stringers.io/styles/cards/garnet-whorl.md) · [reference image](https://stringers.io/styles/refs/garnet-whorl.jpg)\n- [Porcelain Squall](https://stringers.io/styles/cards/porcelain-squall.md) · [reference image](https://stringers.io/styles/refs/porcelain-squall.jpg)\n- [Chartbuff Skerry](https://stringers.io/styles/cards/chartbuff-skerry.md) · [reference image](https://stringers.io/styles/refs/chartbuff-skerry.jpg)\n- [Fathom Veil](https://stringers.io/styles/cards/fathom-veil.md) · [reference image](https://stringers.io/styles/refs/fathom-veil.jpg)\n- [Periwinkle Oval](https://stringers.io/styles/cards/periwinkle-oval.md) · [reference image](https://stringers.io/styles/refs/periwinkle-oval.jpg)\n- [Tangerine Daybars](https://stringers.io/styles/cards/tangerine-daybars.md) · [reference image](https://stringers.io/styles/refs/tangerine-daybars.jpg)\n- [Iris Rungs](https://stringers.io/styles/cards/iris-rungs.md) · [reference image](https://stringers.io/styles/refs/iris-rungs.jpg)\n- [Ripe Tally](https://stringers.io/styles/cards/ripe-tally.md) · [reference image](https://stringers.io/styles/refs/ripe-tally.jpg)\n- [Stacked Faience](https://stringers.io/styles/cards/stacked-faience.md) · [reference image](https://stringers.io/styles/refs/stacked-faience.jpg)\n- [Raspberry Bulkhead](https://stringers.io/styles/cards/raspberry-bulkhead.md) · [reference image](https://stringers.io/styles/refs/raspberry-bulkhead.jpg)\n- [Airglow Almucantar](https://stringers.io/styles/cards/airglow-almucantar.md) · [reference image](https://stringers.io/styles/refs/airglow-almucantar.jpg)\n- [Afterglow Ridges](https://stringers.io/styles/cards/afterglow-ridges.md) · [reference image](https://stringers.io/styles/refs/afterglow-ridges.jpg)\n- [Lastlight Towpath](https://stringers.io/styles/cards/lastlight-towpath.md) · [reference image](https://stringers.io/styles/refs/lastlight-towpath.jpg)\n- [Horizon Sliver](https://stringers.io/styles/cards/horizon-sliver.md) · [reference image](https://stringers.io/styles/refs/horizon-sliver.jpg)\n- [Moss Rollerblind](https://stringers.io/styles/cards/moss-rollerblind.md) · [reference image](https://stringers.io/styles/refs/moss-rollerblind.jpg)\n- [Honeyglass Rings](https://stringers.io/styles/cards/honeyglass-rings.md) · [reference image](https://stringers.io/styles/refs/honeyglass-rings.jpg)\n- [Frost Contour](https://stringers.io/styles/cards/frost-contour.md) · [reference image](https://stringers.io/styles/refs/frost-contour.jpg)\n- [Skerry Relief](https://stringers.io/styles/cards/skerry-relief.md) · [reference image](https://stringers.io/styles/refs/skerry-relief.jpg)\n
+- [Native](https://stringers.io/styles/cards/native.md) · [reference image](https://stringers.io/styles/refs/native.jpg)
+- [Moulted Vane](https://stringers.io/styles/cards/moulted-vane.md) · [reference image](https://stringers.io/styles/refs/moulted-vane.jpg)
+- [Aubergine Mobile](https://stringers.io/styles/cards/aubergine-mobile.md) · [reference image](https://stringers.io/styles/refs/aubergine-mobile.jpg)
+- [Apricot Voronoi](https://stringers.io/styles/cards/apricot-voronoi.md) · [reference image](https://stringers.io/styles/refs/apricot-voronoi.jpg)
+- [Lilac Windowseat](https://stringers.io/styles/cards/lilac-windowseat.md) · [reference image](https://stringers.io/styles/refs/lilac-windowseat.jpg)
+- [Maple Icehouse](https://stringers.io/styles/cards/maple-icehouse.md) · [reference image](https://stringers.io/styles/refs/maple-icehouse.jpg)
+- [Cerulean Taxiway](https://stringers.io/styles/cards/cerulean-taxiway.md) · [reference image](https://stringers.io/styles/refs/cerulean-taxiway.jpg)
+- [Garnet Whorl](https://stringers.io/styles/cards/garnet-whorl.md) · [reference image](https://stringers.io/styles/refs/garnet-whorl.jpg)
+- [Porcelain Squall](https://stringers.io/styles/cards/porcelain-squall.md) · [reference image](https://stringers.io/styles/refs/porcelain-squall.jpg)
+- [Chartbuff Skerry](https://stringers.io/styles/cards/chartbuff-skerry.md) · [reference image](https://stringers.io/styles/refs/chartbuff-skerry.jpg)
+- [Fathom Veil](https://stringers.io/styles/cards/fathom-veil.md) · [reference image](https://stringers.io/styles/refs/fathom-veil.jpg)
+- [Periwinkle Oval](https://stringers.io/styles/cards/periwinkle-oval.md) · [reference image](https://stringers.io/styles/refs/periwinkle-oval.jpg)
+- [Tangerine Daybars](https://stringers.io/styles/cards/tangerine-daybars.md) · [reference image](https://stringers.io/styles/refs/tangerine-daybars.jpg)
+- [Iris Rungs](https://stringers.io/styles/cards/iris-rungs.md) · [reference image](https://stringers.io/styles/refs/iris-rungs.jpg)
+- [Ripe Tally](https://stringers.io/styles/cards/ripe-tally.md) · [reference image](https://stringers.io/styles/refs/ripe-tally.jpg)
+- [Stacked Faience](https://stringers.io/styles/cards/stacked-faience.md) · [reference image](https://stringers.io/styles/refs/stacked-faience.jpg)
+- [Raspberry Bulkhead](https://stringers.io/styles/cards/raspberry-bulkhead.md) · [reference image](https://stringers.io/styles/refs/raspberry-bulkhead.jpg)
+- [Airglow Almucantar](https://stringers.io/styles/cards/airglow-almucantar.md) · [reference image](https://stringers.io/styles/refs/airglow-almucantar.jpg)
+- [Afterglow Ridges](https://stringers.io/styles/cards/afterglow-ridges.md) · [reference image](https://stringers.io/styles/refs/afterglow-ridges.jpg)
+- [Lastlight Towpath](https://stringers.io/styles/cards/lastlight-towpath.md) · [reference image](https://stringers.io/styles/refs/lastlight-towpath.jpg)
+- [Horizon Sliver](https://stringers.io/styles/cards/horizon-sliver.md) · [reference image](https://stringers.io/styles/refs/horizon-sliver.jpg)
+- [Moss Rollerblind](https://stringers.io/styles/cards/moss-rollerblind.md) · [reference image](https://stringers.io/styles/refs/moss-rollerblind.jpg)
+- [Honeyglass Rings](https://stringers.io/styles/cards/honeyglass-rings.md) · [reference image](https://stringers.io/styles/refs/honeyglass-rings.jpg)
+- [Frost Contour](https://stringers.io/styles/cards/frost-contour.md) · [reference image](https://stringers.io/styles/refs/frost-contour.jpg)
+- [Skerry Relief](https://stringers.io/styles/cards/skerry-relief.md) · [reference image](https://stringers.io/styles/refs/skerry-relief.jpg)
+
 ## Reference-image retrieval note
 
 The browser could render a subset of the supplied reference JPGs (Native, Fathom Veil,
 Iris Rungs, Ripe Tally, Afterglow Ridges, Horizon Sliver, Honeyglass Rings, and Frost Contour).
-The remaining supplied image URLs returned an access error in this environment. The source
-DESIGN.md pages were retrieved for all 25 styles; the inaccessible JPGs are linked above
-rather than being represented as inspected assets.
+The remaining supplied image URLs returned an access error in this environment.
+
+The source DESIGN.md pages were retrieved for 16 of the 25 styles. The other nine
+(Lilac Windowseat, Maple Icehouse, Cerulean Taxiway, Garnet Whorl, Chartbuff Skerry,
+Moss Rollerblind, Honeyglass Rings, Frost Contour, Skerry Relief) returned an error page
+on first fetch and were re-supplied by the user; their rows above were rewritten from
+those full documents on 2026-12-30. The inaccessible JPGs are linked above rather than
+being represented as inspected assets.
+

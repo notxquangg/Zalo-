@@ -17,3 +17,12 @@
 - System/event notifications render as centered native-material cards rather than chat bubbles, with contextual SF Symbols and labels for pin/unpin, reminders, friend activity, and group membership activity when the backend supplies system/event message types.
 - Regular message text highlights @mentions in bold blue and underlines detected HTTP(S) URLs. Attachment links show a small LINK/FILE descriptor and an underlined title.
 - App display name changed to Zalo+; no replacement app icon asset was supplied in this update.
+
+
+## Merge additions (Zalo+ main fusion + refined build)
+- Kept the uploaded local-only profile, scheduled message, bank account, notes, posts, quick replies, per-chat background, and general chat-background storage features.
+- Kept both global app backdrop presets/photo/color controls and the chat-specific background controls.
+- Kept the refined coalesced event refresh, stale conversation response guard, app launch reconnect/hydration, and active in-app incoming-message banner.
+- Active chat suppression now follows the visible Chats tab; incoming messages can still show while the user is on another tab.
+- Restored manual Light/Dark/System appearance selection.
+- Preserved both source design guides and all core/server/build files from the uploaded project.

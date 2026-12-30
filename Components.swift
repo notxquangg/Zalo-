@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Components.swift — Native building blocks (DESIGN.md §4). Every metric, colour
@@ -312,27 +313,48 @@ struct Avatar: View {
 // MARK: - Atmosphere
 
 /// Painted once behind a whole screen: warm-white canvas, cool mist fading from the top,
-/// one warm glow at the top right. Follows the light / dark appearance.
+/// one warm glow at the top right. The Background setting swaps the mist/glow colours,
+/// tints them with a picked colour, or lays a photo under a canvas scrim.
 struct Backdrop: View {
+    @AppStorage("bgKind") var kind = "system"
+    @AppStorage("bgColor") var color = Theme.defaultBackdropColor
+    @AppStorage("bgRev") var rev = 0
+    static var url: URL { URL.documentsDirectory.appending(path: "bg.jpg") }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .top) {
                 Theme.Palette.canvas
-                atmosphere(geo.size)
+                layers(geo.size)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
         .ignoresSafeArea()
+        .id(rev)
     }
 
-    func atmosphere(_ size: CGSize) -> some View {
-        let p = Theme.Atmosphere.native
+    @ViewBuilder
+    func layers(_ size: CGSize) -> some View {
+        if kind == "photo", let i = UIImage(contentsOfFile: Backdrop.url.path) {
+            Image(uiImage: i).resizable().scaledToFill()
+                .frame(width: size.width, height: size.height).clipped()
+            Theme.Palette.canvas.opacity(Theme.Atmosphere.photoScrim)
+        } else if kind == "color" {
+            atmosphere(Theme.Atmosphere.Preset(top: color.opacity(0.6), glow: color.opacity(0.35)), size)
+        } else {
+            atmosphere(Theme.Atmosphere.presets[kind] ?? Theme.Atmosphere.native, size)
+        }
+    }
+
+    func atmosphere(_ p: Theme.Atmosphere.Preset, _ size: CGSize) -> some View {
         let r = Theme.Atmosphere.glowRadius
         return ZStack(alignment: .topLeading) {
             LinearGradient(colors: [p.top.opacity(Theme.Atmosphere.mistAlpha), p.top.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
                 .frame(width: size.width, height: Theme.Atmosphere.mistHeight)
+            // A restrained multi-reference atmosphere: sky blue, lilac and warm horizon
+            // sit behind the material only. The glass remains the foreground material.
             RadialGradient(colors: [p.glow, p.glow.opacity(0)], center: .center, startRadius: 0, endRadius: r)
                 .frame(width: r * 2, height: r * 2)
                 .position(x: size.width * Theme.Atmosphere.glowX, y: Theme.Atmosphere.glowY)
@@ -346,6 +368,20 @@ struct Backdrop: View {
                 .position(x: size.width * 0.88, y: size.height * 0.64)
             LinearGradient(colors: [Theme.Palette.apricot.opacity(0.035), .clear],
                            startPoint: .bottom, endPoint: .center)
+            LinearGradient(colors: [Theme.Palette.afterglow.opacity(0.55), .clear],
+                           startPoint: .bottom, endPoint: .center)
+            RadialGradient(colors: [Theme.Palette.ember.opacity(0.06), .clear],
+                           center: .center, startRadius: 0, endRadius: r * 0.8)
+                .frame(width: r * 1.6, height: r * 1.6)
+                .position(x: size.width * 0.16, y: size.height * 0.86)
+            RadialGradient(colors: [Theme.Palette.faience.opacity(0.30), .clear],
+                           center: .center, startRadius: 0, endRadius: r * 1.1)
+                .frame(width: r * 2.2, height: r * 2.2)
+                .position(x: size.width * 0.62, y: size.height * 0.98)
+            RadialGradient(colors: [Theme.Palette.honey.opacity(0.10), .clear],
+                           center: .center, startRadius: 0, endRadius: r * 0.45)
+                .frame(width: r * 0.9, height: r * 0.9)
+                .position(x: size.width * 0.82, y: size.height * 0.10)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }

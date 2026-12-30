@@ -21,49 +21,37 @@ struct Root: View {
             if s.needsLogin {
                 LoginView()
             } else {
-                // The fused redesign: aurora backdrop, glass bento cards and the floating
-                // pigment tab bar (FusionRoot.swift).
-                FusionRootView()
+                // The system tab bar: on iOS 26 it is the floating Liquid Glass bar, and sliding a finger
+                // across it gives the glass "drop" that follows your touch.
+                TabView(selection: $sel) {
+                    ChatsTab(openChat: $openChat)
+                        .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0)
+                    FeedView()
+                        .tabItem { Label("Newsfeed", systemImage: "newspaper") }.tag(1)
+                    ContactsView(open: open)
+                        .tabItem { Label("Contacts", systemImage: "person.2") }.tag(2)
+                    ProfileView()
+                        .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
+                }
             }
         }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)
         .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
         .preferredColorScheme(scheme)
-        .overlay(alignment: .top) {
-            VStack(spacing: 8) {
-                if let banner = s.incomingBanner {
-                    IncomingBannerView(
-                        banner: banner,
-                        open: {
-                            s.incomingBanner = nil
-                            open(banner.chat)
-                        },
-                        dismiss: {
-                            s.incomingBanner = nil
-                        }
-                    )
-                    .task(id: banner.id) {
-                        try? await Task.sleep(for: .seconds(5))
-
-                        guard !Task.isCancelled,
-                              s.incomingBanner?.id == banner.id else {
-                            return
-                        }
-
-                        withAnimation(.easeOut(duration: 0.2)) {
-                            s.incomingBanner = nil
-                        }
-                    }
-                }
-
-                toastView
-            }
-        }
+        .overlay(alignment: .top) { overlayNotice }
         .alert("Something went wrong", isPresented: Binding(get: { s.error != nil }, set: { _ in s.error = nil })) {
         } message: { Text(s.error ?? "") }
         .onChange(of: sel) { _, v in
+            // A previously open chat is not "currently viewed" while another tab is visible.
+            // Clear the active-thread marker so new messages can still surface as in-app notices.
+            if v != 0 { s.current = nil }
+            else if let c = openChat { s.current = c }
+            else { s.current = nil }
             if v == 0 { Task { await s.loadChats() } }
             if v == 2 { Task { await s.loadContacts() } }
+        }
+        .onChange(of: openChat?.id) { _, id in
+            if id == nil { s.current = nil }
         }
         .onChange(of: s.session.state) { _, st in
             if st == "ready" { Task { await s.loadChats(); await s.loadLabels(); await s.loadAliases(); await Notifier.shared.ask() } }
@@ -85,6 +73,24 @@ struct Root: View {
         openChat = c
     }
 
+    @ViewBuilder var overlayNotice: some View {
+        if let notice = s.incomingNotice {
+            IncomingMessageBanner(notice: notice, onOpen: {
+                s.dismissIncoming(notice.id)
+                open(notice.chat)
+            }, onDismiss: { s.dismissIncoming(notice.id) })
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .task(id: notice.id) {
+                    try? await Task.sleep(for: .seconds(4))
+                    withAnimation(.snappy(duration: 0.25)) { s.dismissIncoming(notice.id) }
+                }
+        } else {
+            toastView
+        }
+    }
+
     @ViewBuilder var toastView: some View {
         if let t = s.toast {
             Text(t)
@@ -99,6 +105,43 @@ struct Root: View {
                     withAnimation { s.toast = nil }
                 }
         }
+    }
+}
+
+struct IncomingMessageBanner: View {
+    let notice: IncomingNotice
+    let onOpen: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            Button(action: onOpen) {
+                HStack(spacing: 11) {
+                    Portrait(id: notice.chat.id, name: notice.chat.name, url: notice.chat.avatar, size: 42)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(notice.chat.name)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(notice.preview.isEmpty ? "New message" : notice.preview)
+                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open conversation with \(notice.chat.name)")
+            Button(action: onDismiss) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 19)).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss notification")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(.white.opacity(0.16)))
+        .shadow(color: .black.opacity(0.14), radius: 18, x: 0, y: 8)
+        .accessibilityElement(children: .contain)
     }
 }
 

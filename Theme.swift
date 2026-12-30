@@ -32,20 +32,20 @@ enum Theme {
     // MARK: Colour (DESIGN.md §2)
     enum Palette {
         // Surfaces
-        static let canvas    = Color(light: Color(hex: 0xF1EDE4), dark: Color(hex: 0x07080B))
-        static let well      = Color(light: Color(hex: 0xE4DED2), dark: Color(hex: 0x1C1F26))
-        static let hairline  = Color(light: Color(hex: 0xD5CEC0), dark: Color(hex: 0x2B303A))
-        static let glass      = Color(light: Color(hex: 0xFFFFFF, alpha: 0.72), dark: Color(hex: 0x2C2C30, alpha: 0.60))
-        static let glassClear = Color(light: Color(hex: 0xFFFFFF, alpha: 0.50), dark: Color(hex: 0x2C2C30, alpha: 0.40))
+        static let canvas    = Color(light: Color(hex: 0xF3F1EA), dark: Color(hex: 0x0C1A1F))   // Ripe Tally oat + Lastlight Towpath pine
+        static let well      = Color(light: Color(hex: 0xE6E3D8), dark: Color(hex: 0x16292F))
+        static let hairline  = Color(light: Color(hex: 0xE4E3DB), dark: Color(hex: 0x1E3238))
+        static let glass      = Color(light: Color(hex: 0xFFFFFF, alpha: 0.72), dark: Color(hex: 0x16292F, alpha: 0.60))
+        static let glassClear = Color(light: Color(hex: 0xFFFFFF, alpha: 0.50), dark: Color(hex: 0x16292F, alpha: 0.40))
         static let rimTop    = Color(light: Color(hex: 0xFFFFFF, alpha: 0.95), dark: Color(hex: 0xFFFFFF, alpha: 0.18))
         static let rimBottom = Color(light: Color(hex: 0xFFFFFF, alpha: 0.25), dark: Color(hex: 0xFFFFFF, alpha: 0.04))
         static let shadow    = Color(light: Color(hex: 0x111113, alpha: 0.07), dark: Color.clear)
         static let segmentShadow = Color.black.opacity(0.08)
 
         // Text
-        static let ink  = Color(light: Color(hex: 0x111113), dark: Color(hex: 0xF5F5F7))
-        static let ink2 = Color(light: Color(hex: 0x6E6E73), dark: Color(hex: 0x98989F))
-        static let ink3 = Color(light: Color(hex: 0xB4B4B9), dark: Color(hex: 0x4A4A50))
+        static let ink  = Color(light: Color(hex: 0x11261C), dark: Color(hex: 0xF6F0E1))   // Ripe Tally pine ink / Lastlight cream
+        static let ink2 = Color(light: Color(hex: 0x5E6B63), dark: Color(hex: 0xA9BFBE))
+        static let ink3 = Color(light: Color(hex: 0x98A19A), dark: Color(hex: 0x5A6E6E))
         /// Label colour on a glow fill: ink in both appearances.
         static let onGlow = Color(hex: 0x111113)
 
@@ -54,7 +54,7 @@ enum Theme {
         static let glow = Color(light: Color(hex: 0xFFC65C), dark: Color(hex: 0xFFC65C))
 
         // Atmosphere (only ever behind glass)
-        static let mist  = Color(light: Color(hex: 0xDCE5EB), dark: Color(hex: 0x141A20))
+        static let mist  = Color(light: Color(hex: 0xDCE5EB), dark: Color(hex: 0x12242A))
         static let haze  = Color(light: Color(hex: 0xF7EAD7), dark: Color(hex: 0x1F1912))
         static let dusk  = Color(light: Color(hex: 0xF4E2C8), dark: Color(hex: 0x241B12))
 
@@ -73,11 +73,22 @@ enum Theme {
         static let raspberry = Color(hex: 0xC85A83)     // Raspberry Bulkhead
         static let seaGlass = Color(hex: 0x9CCBC8)      // Fathom Veil / Stacked Faience
         static let honey = Color(hex: 0xE8B85C)         // Honeyglass Rings
+        static let vermilion = Color(hex: 0xE4482F)     // Stacked Faience / Skerry Relief route
+        static let iris = Color(hex: 0x5546FF)          // Iris Rungs
+        static let faience = Color(hex: 0xC9DEEC)       // Stacked Faience canvas
+        static let frost = Color(hex: 0xF1F5F7)         // Porcelain Squall / Frost Contour
+        static let tangerine = Color(hex: 0xFF6A3D)     // Tangerine Daybars
+        static let afterglow = Color(hex: 0xFEF4E8)     // Afterglow Ridges canvas
+        static let aubergine = Color(hex: 0x3A1838)     // Aubergine Mobile
+        static let ember = Color(hex: 0xFF754C)         // Airglow Almucantar
+        static let moss = Color(hex: 0x3F5D4A)          // Moss Rollerblind
+        static let chartbuff = Color(hex: 0xE8D9B5)     // Chartbuff Skerry
     }
 
     /// Light-mode amber, stored in @AppStorage("accent"). While the stored value
     /// equals this, the adaptive `Palette.tint` is used (amber in dark mode too).
-    static let defaultAccent = Color(hex: 0xB45309)
+    static let defaultAccent = Color(hex: 0xB4791F)
+    static let defaultBackdropColor = Color(hex: 0xDCE5EB)
     /// The tint the whole UI uses: the user's accent override, or Native amber.
     static func resolveTint(_ stored: Color) -> Color {
         stored.rawValue == defaultAccent.rawValue ? Palette.tint : stored
@@ -199,7 +210,27 @@ enum Theme {
         /// Native glow: #F2C97A at 34% (dark: about half).
         static let glow = Color(light: Color(hex: 0xF2C97A, alpha: 0.34), dark: Color(hex: 0xF3CB84, alpha: 0.17))
         struct Preset { let top: Color; let glow: Color }
+        static let photoScrim: Double = 0.5
+        static let presets: [String: Preset] = [
+            "ocean": Preset(top: Color(light: Color(hex: 0xCFDDEA), dark: Color(hex: 0x16202B)),
+                            glow: Color(light: Color(hex: 0xB9CFEA, alpha: 0.40), dark: Color(hex: 0x6F8FC0, alpha: 0.18))),
+            "sunset": Preset(top: Palette.dusk,
+                             glow: Color(light: Color(hex: 0xF2C97A, alpha: 0.45), dark: Color(hex: 0xE9B45C, alpha: 0.20))),
+            "mint": Preset(top: Color(light: Color(hex: 0xD6E6DE), dark: Color(hex: 0x13201B)),
+                           glow: Color(light: Color(hex: 0xBFE0CF, alpha: 0.40), dark: Color(hex: 0x6FB296, alpha: 0.18))),
+            "graphite": Preset(top: Color(light: Color(hex: 0xD9D9DD), dark: Color(hex: 0x1C1C20)),
+                               glow: Color(light: Color(hex: 0xC9C9CF, alpha: 0.40), dark: Color(hex: 0x7A7A82, alpha: 0.16))),
+            "lilac": Preset(top: Color(light: Color(hex: 0xE7E3F0), dark: Color(hex: 0x211C2A)),
+                            glow: Color(light: Color(hex: 0xB9A9D8, alpha: 0.25), dark: Color(hex: 0x8975B5, alpha: 0.15))),
+            "seaGlass": Preset(top: Color(light: Color(hex: 0xDCEBED), dark: Color(hex: 0x14252A)),
+                               glow: Color(light: Color(hex: 0x9CCBC8, alpha: 0.28), dark: Color(hex: 0x4D9694, alpha: 0.16))),
+            "dusk": Preset(top: Color(light: Color(hex: 0xEAD9CC), dark: Color(hex: 0x241A1A)),
+                           glow: Color(light: Color(hex: 0xF0B27A, alpha: 0.30), dark: Color(hex: 0xC87853, alpha: 0.17)))
+        ]
         static let native = Preset(top: Palette.mist, glow: glow)
+        /// Fused atmosphere: Native mist on top, Afterglow Ridges warm floor, Airglow ember at the
+        /// top right, Cerulean Taxiway sky at the left, Stacked Faience wash at the bottom.
+        static let fused = Preset(top: Palette.mist, glow: glow)
     }
 
     // MARK: Motion (DESIGN.md §6)
