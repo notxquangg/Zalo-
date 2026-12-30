@@ -35,7 +35,36 @@ struct Root: View {
         }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)
         .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
-        .overlay(alignment: .top) { toastView }
+        .overlay(alignment: .top) {
+            VStack(spacing: 8) {
+                if let banner = s.incomingBanner {
+                    IncomingBannerView(
+                        banner: banner,
+                        open: {
+                            s.incomingBanner = nil
+                            open(banner.chat)
+                        },
+                        dismiss: {
+                            s.incomingBanner = nil
+                        }
+                    )
+                    .task(id: banner.id) {
+                        try? await Task.sleep(for: .seconds(5))
+
+                        guard !Task.isCancelled,
+                              s.incomingBanner?.id == banner.id else {
+                            return
+                        }
+
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            s.incomingBanner = nil
+                        }
+                    }
+                }
+
+                toastView
+            }
+        }
         .alert("Something went wrong", isPresented: Binding(get: { s.error != nil }, set: { _ in s.error = nil })) {
         } message: { Text(s.error ?? "") }
         .onChange(of: sel) { _, v in
