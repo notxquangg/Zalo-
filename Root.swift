@@ -21,18 +21,9 @@ struct Root: View {
             if s.needsLogin {
                 LoginView()
             } else {
-                // The system tab bar: on iOS 26 it is the floating Liquid Glass bar, and sliding a finger
-                // across it gives the glass "drop" that follows your touch.
-                TabView(selection: $sel) {
-                    ChatsTab(openChat: $openChat)
-                        .tabItem { Label("Chats", systemImage: "bubble.left.and.bubble.right") }.tag(0)
-                    FeedView()
-                        .tabItem { Label("Newsfeed", systemImage: "newspaper") }.tag(1)
-                    ContactsView(open: open)
-                        .tabItem { Label("Contacts", systemImage: "person.2") }.tag(2)
-                    ProfileView()
-                        .tabItem { Label("Profile", systemImage: "person.crop.circle") }.tag(3)
-                }
+                // The fused redesign: aurora backdrop, glass bento cards and the floating
+                // pigment tab bar (FusionRoot.swift).
+                FusionRootView()
             }
         }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)

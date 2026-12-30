@@ -104,56 +104,18 @@ struct VoiceBubble: View {
     }
 }
 
-/// Zalo event messages are rendered as compact system cards, not ordinary chat bubbles.
+/// Zalo event messages become one of the FusionCards, picked by what the text says.
 struct SystemEventCard: View {
     let message: Msg
-    private var lower: String { message.text.lowercased() }
-    private var symbol: String {
-        if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") { return "pin" }
-        if lower.contains("reminder") || lower.contains("nhắc") { return "calendar" }
-        if lower.contains("friend") || lower.contains("bạn bè") { return "person.2" }
-        if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") { return "person.badge.plus" }
-        if lower.contains("group") || lower.contains("nhóm") { return "person.3" }
-        return "info.circle"
-    }
-    /// Semantic pigment per event kind: honey for pins/reminders, raspberry for group identity,
-    /// pine for friend activity, coral for anything else.
-    private var pigment: Color {
-        if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") { return Theme.Palette.honey }
-        if lower.contains("reminder") || lower.contains("nhắc") { return Theme.Palette.honey }
-        if lower.contains("group") || lower.contains("nhóm") || lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") { return Theme.Palette.raspberry }
-        if lower.contains("friend") || lower.contains("bạn bè") { return Theme.Palette.pine }
-        return Theme.Palette.coral
-    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(pigment)
-                .frame(width: 28, height: 30)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(AttributedString(message.text))
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if lower.contains("reminder") || lower.contains("nhắc") {
-                    Label("Reminder", systemImage: "clock")
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                } else if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") {
-                    Text("Pinned message").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                } else if lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") {
-                    Text("Group activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                } else if lower.contains("friend") || lower.contains("bạn bè") {
-                    Text("Friend activity").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                }
-            }
-            Spacer(minLength: 0)
+        switch EventKind(message.text) {
+        case .reminder: ReminderCard(text: message.text)
+        case .pin:      PinnedCard(text: message.text)
+        case .friend:   FriendCard(text: message.text)
+        case .group:    GroupCard(text: message.text)
+        case .plain:    PlainEventCard(text: message.text)
         }
-        .padding(.horizontal, 15).padding(.vertical, 12)
-        .frame(maxWidth: 430, alignment: .leading)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous).strokeBorder(.white.opacity(0.10)))
-        .accessibilityElement(children: .combine)
     }
 }
 

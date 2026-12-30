@@ -32,9 +32,9 @@ enum Theme {
     // MARK: Colour (DESIGN.md §2)
     enum Palette {
         // Surfaces
-        static let canvas    = Color(light: Color(hex: 0xF6F6F4), dark: Color(hex: 0x0B0B0D))
-        static let well      = Color(light: Color(hex: 0xECECE9), dark: Color(hex: 0x2A2A2E))
-        static let hairline  = Color(light: Color(hex: 0xDCDCD8), dark: Color(hex: 0x303034))
+        static let canvas    = Color(light: Color(hex: 0xF1EDE4), dark: Color(hex: 0x07080B))
+        static let well      = Color(light: Color(hex: 0xE4DED2), dark: Color(hex: 0x1C1F26))
+        static let hairline  = Color(light: Color(hex: 0xD5CEC0), dark: Color(hex: 0x2B303A))
         static let glass      = Color(light: Color(hex: 0xFFFFFF, alpha: 0.72), dark: Color(hex: 0x2C2C30, alpha: 0.60))
         static let glassClear = Color(light: Color(hex: 0xFFFFFF, alpha: 0.50), dark: Color(hex: 0x2C2C30, alpha: 0.40))
         static let rimTop    = Color(light: Color(hex: 0xFFFFFF, alpha: 0.95), dark: Color(hex: 0xFFFFFF, alpha: 0.18))
@@ -50,8 +50,8 @@ enum Theme {
         static let onGlow = Color(hex: 0x111113)
 
         // Tint: one hue, small doses
-        static let tint = Color(light: Color(hex: 0xB4791F), dark: Color(hex: 0xE9B45C))
-        static let glow = Color(light: Color(hex: 0xF2C97A), dark: Color(hex: 0xF3CB84))
+        static let tint = Color(light: Color(hex: 0xB45309), dark: Color(hex: 0xFFB020))
+        static let glow = Color(light: Color(hex: 0xFFC65C), dark: Color(hex: 0xFFC65C))
 
         // Atmosphere (only ever behind glass)
         static let mist  = Color(light: Color(hex: 0xDCE5EB), dark: Color(hex: 0x141A20))
@@ -77,7 +77,7 @@ enum Theme {
 
     /// Light-mode amber, stored in @AppStorage("accent"). While the stored value
     /// equals this, the adaptive `Palette.tint` is used (amber in dark mode too).
-    static let defaultAccent = Color(hex: 0xB4791F)
+    static let defaultAccent = Color(hex: 0xB45309)
     /// The tint the whole UI uses: the user's accent override, or Native amber.
     static func resolveTint(_ stored: Color) -> Color {
         stored.rawValue == defaultAccent.rawValue ? Palette.tint : stored
@@ -92,16 +92,16 @@ enum Theme {
     enum Radius {
         static let track: CGFloat = 4
         static let ribbon: CGFloat = 8       // picture in a row, bubble tail corner
-        static let tile: CGFloat = 24        // tiles, single-row panels, bubbles, composer
-        static let panel: CGFloat = 26       // list panels
-        static let heroPanel: CGFloat = 28   // hero / chart panels, sheets
+        static let tile: CGFloat = 26        // tiles, single-row panels, bubbles, composer
+        static let panel: CGFloat = 30       // list panels
+        static let heroPanel: CGFloat = 34   // hero / chart panels, sheets
     }
 
     enum Rim { static let width: CGFloat = 0.5 }
 
     enum Shadow {                            // the only shadow in the system
-        static let radius: CGFloat = 30
-        static let y: CGFloat = 10
+        static let radius: CGFloat = 36
+        static let y: CGFloat = 14
     }
 
     // MARK: Spacing
@@ -169,8 +169,8 @@ enum Theme {
     // MARK: Type (DESIGN.md §3) — system font only; text styles so Dynamic Type works.
     // Figures, tab labels and stamps stay fixed, exactly as the spec says.
     enum Typo {
-        static let largeTitle  = Font.largeTitle.weight(.bold)                 // 34 / 700
-        static let statement   = Font.title3.weight(.semibold)                 // 20 / 600
+        static let largeTitle  = Font.largeTitle.weight(.heavy)                 // 34 / 700
+        static let statement   = Font.title3.weight(.bold)                 // 20 / 600
         static let body        = Font.body                                     // 17 / 400
         static let bodyStrong  = Font.body.weight(.semibold)                   // 17 / 600
         static let value       = Font.body.monospacedDigit()                   // 17 / 400 tabular
