@@ -78,9 +78,6 @@ enum Theme {
     /// Light-mode amber, stored in @AppStorage("accent"). While the stored value
     /// equals this, the adaptive `Palette.tint` is used (amber in dark mode too).
     static let defaultAccent = Color(hex: 0xB4791F)
-    /// Default for the user-pickable backdrop colour (mist).
-    static let defaultBackdropColor = Color(hex: 0xDCE5EB)
-
     /// The tint the whole UI uses: the user's accent override, or Native amber.
     static func resolveTint(_ stored: Color) -> Color {
         stored.rawValue == defaultAccent.rawValue ? Palette.tint : stored
@@ -201,26 +198,7 @@ enum Theme {
         static let glowY: CGFloat = 85
         /// Native glow: #F2C97A at 34% (dark: about half).
         static let glow = Color(light: Color(hex: 0xF2C97A, alpha: 0.34), dark: Color(hex: 0xF3CB84, alpha: 0.17))
-        static let photoScrim: Double = 0.5
-
         struct Preset { let top: Color; let glow: Color }
-        /// Soft, low-saturation variants for the Background setting. Keys match the stored "bgKind".
-        static let presets: [String: Preset] = [
-            "ocean": Preset(top: Color(light: Color(hex: 0xCFDDEA), dark: Color(hex: 0x16202B)),
-                            glow: Color(light: Color(hex: 0xB9CFEA, alpha: 0.40), dark: Color(hex: 0x6F8FC0, alpha: 0.18))),
-            "sunset": Preset(top: Palette.dusk,
-                             glow: Color(light: Color(hex: 0xF2C97A, alpha: 0.45), dark: Color(hex: 0xE9B45C, alpha: 0.20))),
-            "mint": Preset(top: Color(light: Color(hex: 0xD6E6DE), dark: Color(hex: 0x13201B)),
-                           glow: Color(light: Color(hex: 0xBFE0CF, alpha: 0.40), dark: Color(hex: 0x6FB296, alpha: 0.18))),
-            "graphite": Preset(top: Color(light: Color(hex: 0xD9D9DD), dark: Color(hex: 0x1C1C20)),
-                               glow: Color(light: Color(hex: 0xC9C9CF, alpha: 0.40), dark: Color(hex: 0x7A7A82, alpha: 0.16))),
-            "lilac": Preset(top: Color(light: Color(hex: 0xE7E3F0), dark: Color(hex: 0x211C2A)),
-                            glow: Color(light: Color(hex: 0xB9A9D8, alpha: 0.25), dark: Color(hex: 0x8975B5, alpha: 0.15))),
-            "seaGlass": Preset(top: Color(light: Color(hex: 0xDCEBED), dark: Color(hex: 0x14252A)),
-                               glow: Color(light: Color(hex: 0x9CCBC8, alpha: 0.28), dark: Color(hex: 0x4D9694, alpha: 0.16))),
-            "dusk": Preset(top: Color(light: Color(hex: 0xEAD9CC), dark: Color(hex: 0x241A1A)),
-                           glow: Color(light: Color(hex: 0xF0B27A, alpha: 0.30), dark: Color(hex: 0xC87853, alpha: 0.17)))
-        ]
         static let native = Preset(top: Palette.mist, glow: glow)
     }
 

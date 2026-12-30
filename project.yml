@@ -9,6 +9,9 @@ targets:
     sources:
       - path: .
         includes: ["*.swift"]
+      - path: Assets.xcassets
+        buildPhase: resources
+        excludes: ["**/*.json", "**/*.png"]
     info:
       path: Info.plist
       properties:
@@ -23,6 +26,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.zaloplus
         SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         SWIFT_OBJC_BRIDGING_HEADER: zalo_core.h

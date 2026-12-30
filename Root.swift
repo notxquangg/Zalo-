@@ -10,6 +10,8 @@ struct Root: View {
     @AppStorage("fontDesign") var design = "default"
     @AppStorage("fontScale") var fontScale = 3
     @AppStorage("accent") var accent = Theme.defaultAccent
+    @AppStorage("appearance") var appearance = "system"
+    var scheme: ColorScheme? { ["light": .light, "dark": .dark][appearance] }
     var fd: Font.Design? { ["rounded": Font.Design.rounded, "serif": .serif, "mono": .monospaced][design] }
     var tint: Color { Theme.resolveTint(accent) }
 
@@ -35,6 +37,7 @@ struct Root: View {
         }
         .environmentObject(s).tint(tint).environment(\.themeTint, tint)
         .fontDesign(fd).dynamicTypeSize(DynamicTypeSize.allCases[fontScale])
+        .preferredColorScheme(scheme)
         .overlay(alignment: .top) {
             VStack(spacing: 8) {
                 if let banner = s.incomingBanner {

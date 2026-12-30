@@ -64,7 +64,7 @@ struct TypingBubble: View {
             }
             HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { i in
-                    Circle().fill(Color.secondary).frame(width: 8, height: 8)
+                    Circle().fill(Theme.Palette.periwinkle).frame(width: 8, height: 8)
                         .opacity(on ? 1 : 0.3)
                         .animation(.easeInOut(duration: 0.6).repeatForever().delay(Double(i) * 0.2), value: on)
                 }
@@ -116,11 +116,20 @@ struct SystemEventCard: View {
         if lower.contains("group") || lower.contains("nhóm") { return "person.3" }
         return "info.circle"
     }
+    /// Semantic pigment per event kind: honey for pins/reminders, raspberry for group identity,
+    /// pine for friend activity, coral for anything else.
+    private var pigment: Color {
+        if lower.contains("pinned") || lower.contains("pin") || lower.contains("ghim") { return Theme.Palette.honey }
+        if lower.contains("reminder") || lower.contains("nhắc") { return Theme.Palette.honey }
+        if lower.contains("group") || lower.contains("nhóm") || lower.contains("invited") || lower.contains("approved") || lower.contains("join") || lower.contains("tham gia") { return Theme.Palette.raspberry }
+        if lower.contains("friend") || lower.contains("bạn bè") { return Theme.Palette.pine }
+        return Theme.Palette.coral
+    }
     var body: some View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: symbol)
                 .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Theme.Palette.coral)
+                .foregroundStyle(pigment)
                 .frame(width: 28, height: 30)
             VStack(alignment: .leading, spacing: 5) {
                 Text(AttributedString(message.text))
@@ -148,22 +157,28 @@ struct SystemEventCard: View {
     }
 }
 
+/// Compiled once: the formatter runs for every visible bubble, so rebuilding the
+/// patterns per row was a measurable scroll cost.
+private enum MessagePatterns {
+    static let url = try? NSRegularExpression(pattern: #"https?://[^\\s]+"#)
+    static let mention = try? NSRegularExpression(pattern: #"@[\\p{L}\\p{N}_.-]+"#)
+}
+
 /// Adds readable emphasis to mentions and underlines URLs in regular message text.
 private func styledMessage(_ source: String) -> AttributedString {
     var value = AttributedString(source)
     value.foregroundColor = .primary
     let ns = source as NSString
-    let urlPattern = #"https?://[^\\s]+"#
-    if let regex = try? NSRegularExpression(pattern: urlPattern) {
-        for match in regex.matches(in: source, range: NSRange(location: 0, length: ns.length)).reversed() {
+    let full = NSRange(location: 0, length: ns.length)
+    if let regex = MessagePatterns.url {
+        for match in regex.matches(in: source, range: full).reversed() {
             guard let r = Range(match.range, in: value) else { continue }
             value[r].underlineStyle = .single
             value[r].foregroundColor = .blue
         }
     }
-    let mentionPattern = #"@[\\p{L}\\p{N}_.-]+"#
-    if let regex = try? NSRegularExpression(pattern: mentionPattern) {
-        for match in regex.matches(in: source, range: NSRange(location: 0, length: ns.length)).reversed() {
+    if let regex = MessagePatterns.mention {
+        for match in regex.matches(in: source, range: full).reversed() {
             guard let r = Range(match.range, in: value) else { continue }
             value[r].font = .body.bold()
             value[r].foregroundColor = .blue

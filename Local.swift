@@ -31,14 +31,33 @@ final class Local: ObservableObject {
     @Published var chatBackgrounds: [String: String] = Local.load("chatBackgrounds") ?? [:] {
         didSet { Local.save("chatBackgrounds", chatBackgrounds) }
     }
+    /// One photo behind every chat that has no background of its own.
+    @Published var generalBackground: Bool = UserDefaults.standard.bool(forKey: "local.generalBg") {
+        didSet { UserDefaults.standard.set(generalBackground, forKey: "local.generalBg") }
+    }
 
     private func chatBackgroundKey(_ id: String) -> String {
         "chat-bg-" + id.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "\\", with: "_")
     }
 
+    /// This chat's own photo, or the general one when it has no setting of its own.
+    /// "plain" means this chat deliberately has no background.
     func chatBackground(_ id: String) -> UIImage? {
-        guard let key = chatBackgrounds[id], key != "plain" else { return nil }
-        return image(chatBackgroundKey(id))
+        if let key = chatBackgrounds[id] {
+            return key == "plain" ? nil : image(chatBackgroundKey(id))
+        }
+        return generalBackground ? image("chat-bg-general") : nil
+    }
+
+    /// Drop this chat's own choice so it follows the general background again.
+    func clearChatBackground(_ id: String) {
+        setImage(chatBackgroundKey(id), nil)
+        chatBackgrounds[id] = nil
+    }
+
+    func setGeneralBackground(_ data: Data?) {
+        if let data { setImage("chat-bg-general", data); generalBackground = true }
+        else { setImage("chat-bg-general", nil); generalBackground = false }
     }
 
     func setChatBackground(_ id: String, image data: Data?) {
@@ -129,5 +148,9 @@ struct Portrait: View {
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
+        .overlay(Circle().strokeBorder(
+            LinearGradient(colors: [Theme.Palette.periwinkle.opacity(0.55), Theme.Palette.seaGlass.opacity(0.45)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing),
+            lineWidth: 1))
     }
 }

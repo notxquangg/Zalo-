@@ -503,7 +503,8 @@ struct ChatView: View {
             Text("Sending…").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         } else if let line = statusLine(ms) {
-            Text(line).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            Text(line).font(.caption2.weight(.semibold))
+                .foregroundStyle(line.hasPrefix("Read") || line.hasPrefix("Seen") ? Theme.Palette.pine : .secondary)
                 .frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 2).padding(.trailing, 4)
         }
         let who = s.typists(chat.id)
@@ -733,6 +734,9 @@ struct ChatView: View {
             Button("Scheduled messages", systemImage: "clock") { sheet = .scheduled }
             ShareLink("Export chat", item: exportText)
             Button("Chat background", systemImage: "photo") { backgroundPicker = true }
+            if local.chatBackgrounds[chat.id] != nil {
+                Button("Use general background", systemImage: "photo.on.rectangle") { local.clearChatBackground(chat.id) }
+            }
             Button("Plain background", systemImage: "rectangle") { local.setChatBackground(chat.id, image: nil) }
             Button("Info", systemImage: "info.circle") { sheet = .info }
             Button("Delete conversation", systemImage: "trash", role: .destructive) { confirmDelete = true }
