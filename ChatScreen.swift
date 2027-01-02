@@ -408,7 +408,7 @@ struct FontSheet: View {
 // MARK: - Chat
 
 enum ChatSheet: String, Identifiable {
-    case attach, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera, poll, schedule, scheduled
+    case attach, smartCard, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera, poll, schedule, scheduled
     var id: String { rawValue }
 }
 enum ImportKind { case document, gif }
@@ -643,6 +643,10 @@ struct ChatView: View {
             Group {
                 switch which {
                 case .attach: AttachGrid(items: attachItems()).presentationDetents([.medium, .large])
+                case .smartCard:
+                    SmartCardSheet(sendPhoto: { d in Task { await s.sendFile(chat.id, d, name: "card.png") } },
+                                   sendVideo: { url in Task { await s.sendVideo(chat.id, url, compress: false) } })
+                        .presentationDetents([.large])
                 case .stickers: Stickers(chatID: chat.id)
                 case .doodle: DoodleView { d in Task { await s.sendFile(chat.id, d, name: "doodle.png") } }
                     .presentationDetents([.large])
@@ -685,6 +689,7 @@ struct ChatView: View {
     func attachItems() -> [(symbol: String, title: String, action: () -> Void)] {
         var a: [(symbol: String, title: String, action: () -> Void)] = []
         func add(_ sym: String, _ title: String, _ f: @escaping () -> Void) { a.append((sym, title, { go(f) })) }
+        add("sparkles", "Smart card") { sheet = .smartCard }
         add("photo", "Photo or video") { photos = true }
         add("camera", "Camera") { sheet = .camera }
         add("doc", "Document") { importKind = .document; importing = true }
