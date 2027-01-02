@@ -37,6 +37,7 @@ struct MessageActions {
     var copyText: (String) -> Void = { _ in }
     var openMedia: (Viewable) -> Void = { _ in }
     var translate: (String) -> Void = { _ in }
+    var unsend: (Msg) -> Void = { _ in }
 }
 
 /// "Today 9:41 AM" with the day in bold, centred, like Messages.
@@ -187,9 +188,12 @@ struct MessageRow: View, Equatable {
     let avatarName: String
     let avatarURL: URL?
     let actions: MessageActions
+    /// Set on the newest message only, when it is yours.
+    var pull: UnsendModel? = nil
     static func == (a: MessageRow, b: MessageRow) -> Bool {
         a.m == b.m && a.tail == b.tail && a.name == b.name && a.group == b.group
             && a.showAvatar == b.showAvatar && a.avatarName == b.avatarName && a.avatarURL == b.avatarURL
+            && (a.pull == nil) == (b.pull == nil)
     }
 
     static let reactions: [(key: String, emoji: String)] =
@@ -207,6 +211,11 @@ struct MessageRow: View, Equatable {
             SystemEventCard(message: m)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 5)
+        } else if m.recalled && m.out {
+            Text("You unsent a message")
+                .font(.caption).foregroundStyle(Theme.Palette.ink2)
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .transition(.opacity)
         } else {
         HStack(alignment: .bottom, spacing: 6) {
             if m.out { Spacer(minLength: 56) }
@@ -217,7 +226,7 @@ struct MessageRow: View, Equatable {
             VStack(alignment: m.out ? .trailing : .leading, spacing: 2) {
                 if let name { Text(name).font(.caption).foregroundStyle(Theme.Palette.ink2).padding(.horizontal, 12) }
                 if let q = m.quote { quote(q) }
-                bubble
+                pullableBubble
                     .overlay(alignment: m.out ? .topLeading : .topTrailing) { reactionBadge }
                     .padding(.top, m.reactions.isEmpty ? 0 : 12)
                     .contextMenu { menu }
@@ -231,11 +240,16 @@ struct MessageRow: View, Equatable {
             }
             if !m.out { Spacer(minLength: 56) }
         }
-        .opacity(m.pending ? 0.6 : 1)
+        .opacity(m.pending && pull == nil ? 0.6 : 1)
         }
     }
 
     // MARK: pieces
+
+    @ViewBuilder var pullableBubble: some View {
+        if let pull { bubble.modifier(Pullable(model: pull, m: m, unsend: { actions.unsend(m) })) }
+        else { bubble }
+    }
 
     @ViewBuilder var bubble: some View {
         if let u = m.url, isImage {
@@ -359,6 +373,8 @@ struct ComposerBar: View {
     let sendVoice: (URL) -> Void
     let micDenied: () -> Void
     let typing: () -> Void
+    @ObservedObject var pull: UnsendModel
+    @FocusState private var focused: Bool
     @StateObject private var rec = Recorder()
     @State private var lastTyping = Date.distantPast
 
@@ -390,6 +406,7 @@ struct ComposerBar: View {
         guard !t.isEmpty else { return }
         let q = model.replyTo, ms = mentionPayload(t)
         model.text = ""; model.replyTo = nil; model.mentioned = []
+        pull.beginSend(t)
         send(t, q, ms)
     }
 
@@ -442,8 +459,9 @@ struct ComposerBar: View {
             }
             .buttonStyle(PressStyle()).accessibilityLabel("Attach")
             HStack(alignment: .bottom, spacing: 4) {
-                TextField("", text: $model.text, prompt: Text("Message").foregroundStyle(Theme.Palette.ink2), axis: .vertical)
+                TextField("", text: $model.text, prompt: Text("Message").foregroundStyle(Theme.Palette.ink2.opacity(pull.covering ? 0 : 1)), axis: .vertical)
                     .lineLimit(1...5).padding(.vertical, 9)
+                    .focused($focused)
                 if !trimmed.isEmpty {
                     Button(action: submit) {
                         Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.Palette.canvas)
@@ -456,12 +474,21 @@ struct ComposerBar: View {
                         rec.start { ok in if !ok { micDenied() } }
                     } label: {
                         Image(systemName: "mic.fill").font(.system(size: 17)).foregroundStyle(Theme.Palette.ink2).frame(width: 30, height: 40)
+                            .opacity(pull.covering ? 0 : 1)
                     }
                     .buttonStyle(PressStyle()).accessibilityLabel("Record voice message")
                 }
             }
             .padding(.leading, 14).padding(.trailing, 5)
             .glassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .onGlobalFrame { pull.field = $0 }
+        }
+        // After an unsend, the returned text comes back selected.
+        .onChange(of: pull.selectRequest) { _, _ in
+            focused = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
+            }
         }
     }
 

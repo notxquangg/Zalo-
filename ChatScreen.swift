@@ -426,6 +426,7 @@ struct ChatView: View {
     @EnvironmentObject var s: Store
     @ObservedObject var local = Local.shared
     @AppStorage("compress") var compress = true
+    @State var unsend = UnsendModel()        // also not observed here, so a drag doesn't redraw the list
     @State var composer = ComposerModel()   // a reference we never read here, so typing doesn't redraw the messages
     @State var sheet: ChatSheet?
     @State var pick: PhotosPickerItem?
@@ -469,7 +470,7 @@ struct ChatView: View {
 
     /// "Delivered" / "Read", and in groups who has seen it.
     func statusLine(_ ms: [Msg]) -> String? {
-        guard let l = ms.last, l.out, !l.pending else { return nil }
+        guard let l = ms.last, l.out, !l.pending, !l.recalled else { return nil }
         if chat.isGroup, !l.seenBy.isEmpty || l.seenCount > 0 {
             let names = l.seenBy.map(name(for:))
             if names.isEmpty { return "Seen by \(l.seenCount)" }
@@ -495,7 +496,16 @@ struct ChatView: View {
             save: { m in Task { await s.saveToDocuments(m) } },
             copyText: { UIPasteboard.general.string = $0; s.toast = "Copied" },
             openMedia: { viewer = $0 },
-            translate: { translateText = $0 })
+            translate: { translateText = $0 },
+            unsend: { m in
+                let draft = composer.text
+                let restored = draft.isEmpty ? m.text : m.text + "\n" + draft
+                composer.text = restored
+                Task {
+                    // Zalo can refuse a recall; put the draft back if nothing was typed since.
+                    if !(await s.recall(m)), composer.text == restored { composer.text = draft }
+                }
+            })
     }
 
     @ViewBuilder func footer(_ ms: [Msg]) -> some View {
@@ -524,12 +534,13 @@ struct ChatView: View {
                         MessageRow(m: r.m, tail: r.tail,
                                    name: chat.isGroup && !r.m.out && r.first ? local.name(r.m.fromID, r.m.from) : nil,
                                    group: chat.isGroup, showAvatar: chat.isGroup && !r.m.out && r.tail,
-                                   avatarName: r.m.from, avatarURL: avatars[r.m.fromID] ?? nil, actions: acts)
+                                   avatarName: r.m.from, avatarURL: avatars[r.m.fromID] ?? nil, actions: acts,
+                                   pull: r.m.out && r.id == ms.last?.id ? unsend : nil)
                             .equatable()
                             .padding(.top, r.first ? 8 : 2)
                             .id(r.id)
                     }
-                    footer(ms)
+                    footer(ms).modifier(HiddenWhilePulling(model: unsend))
                     Color.clear.frame(height: 1).id("bottom")
                 }
                 .padding(.horizontal, 12)
@@ -569,8 +580,10 @@ struct ChatView: View {
                         send: { t, q, mentions in Task { await s.text(chat.id, t, quote: q, mentions: mentions) } },
                         sendVoice: { url in Task { await s.sendVoice(chat.id, url) } },
                         micDenied: { s.error = "Allow microphone access for this app in Settings to record voice messages." },
-                        typing: { if !isDocs { Task { await s.sendTyping(chat.id) } } })
+                        typing: { if !isDocs { Task { await s.sendTyping(chat.id) } } },
+                        pull: unsend)
         }
+        .overlay { UnsendOverlay(model: unsend) }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .principal) { titleButton }

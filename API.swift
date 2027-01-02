@@ -513,9 +513,19 @@ struct Session: Equatable {
         } catch { fail(error) }
     }
 
-    func recall(_ m: Msg) async {
-        guard let c = current else { return }
-        do { try await call(thread(c.id) + "/messages/\(enc(m.id))/recall", method: "POST"); await open(c, markRead: false) } catch { fail(error) }
+    @discardableResult
+    func recall(_ m: Msg) async -> Bool {
+        guard let c = current else { return false }
+        setRecalled(m.id, true)   // show it at once
+        do { try await call(thread(c.id) + "/messages/\(enc(m.id))/recall", method: "POST") }
+        catch { setRecalled(m.id, false); fail(error); return false }
+        await open(c, markRead: false)
+        return true
+    }
+
+    private func setRecalled(_ id: String, _ value: Bool) {
+        guard let i = msgs.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) { msgs[i].recalled = value }
     }
 
     func deleteForMe(_ m: Msg) async {

@@ -21,8 +21,6 @@ workflows:
       - name: Get the Zalo core (pinned commit) and add the iOS bridge
         script: |
           set -e
-          cd "$CM_BUILD_DIR"
-          rm -rf core
           git init -q core && cd core
           git remote add origin "$CORE_REPO"
           git fetch -q --depth 1 origin "$CORE_COMMIT"
@@ -33,31 +31,18 @@ workflows:
           cp ../zalo_ios_Cargo.toml rust/zalo-ios/Cargo.toml
           perl -pi -e 's/"zalo-android",/"zalo-android",\n    "zalo-ios",/' rust/Cargo.toml
 
-      - name: Install Rust toolchain
-        script: |
-          set -e
-          export PATH="$HOME/.cargo/bin:$PATH"
-          if ! command -v rustup >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
-          fi
-          echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
-          rustup --version
-          cargo --version
-
       - name: Build the core for iPhone
         script: |
           set -e
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup target add aarch64-apple-ios
-          cd "$CM_BUILD_DIR/core/rust"
+          rustup update stable && rustup target add aarch64-apple-ios
+          cd core/rust
           cargo build --release --target aarch64-apple-ios -p zalo-ios
-          mkdir -p "$CM_BUILD_DIR/libs"
-          cp target/aarch64-apple-ios/release/libzalo_ios.a "$CM_BUILD_DIR/libs/"
+          mkdir -p ../../libs
+          cp target/aarch64-apple-ios/release/libzalo_ios.a ../../libs/
 
       - name: Generate Xcode project and resolve scheme
         script: |
           set -e
-          cd "$CM_BUILD_DIR"
           brew install xcodegen && xcodegen
 
           PROJ_PATH=$(find . -maxdepth 2 -name "*.xcodeproj" -print -quit)
@@ -86,7 +71,6 @@ workflows:
       - name: Build unsigned IPA
         script: |
           set -e
-          cd "$CM_BUILD_DIR"
           xcodebuild \
             -project "$PROJ_PATH" \
             -scheme "$SCHEME" \
