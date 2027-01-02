@@ -264,7 +264,7 @@ struct Stickers: View {
     @State var searched = false
     var inSheet: Bool { chatID != nil }
     var recent: [StickerItem] { (try? JSONDecoder().decode([StickerItem].self, from: Data(recentRaw.utf8))) ?? [] }
-    let cols = [GridItem(.adaptive(minimum: 84), spacing: Theme.Space.panelPair)]
+    let cols = [GridItem(.adaptive(minimum: 56), spacing: Theme.Space.labelGap)]
 
     var body: some View {
         VStack(spacing: Theme.Space.panelGap) {
@@ -305,11 +305,11 @@ struct Stickers: View {
     }
 
     func grid(_ items: [StickerItem]) -> some View {
-        LazyVGrid(columns: cols, spacing: Theme.Space.panelPair) {
+        LazyVGrid(columns: cols, spacing: Theme.Space.labelGap) {
             ForEach(items) { st in
                 Button { pick(st) } label: {
                     CachedImage(url: URL(string: st.url), maxPixel: 300)
-                        .frame(height: 84)
+                        .frame(height: 56)
                 }
                 .buttonStyle(PressStyle())
             }

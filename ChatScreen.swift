@@ -208,7 +208,6 @@ struct AttachGrid: View {
 
     var body: some View {
         VStack(spacing: Theme.Space.panelGap) {
-            Grabber()
             ScrollView {
                 LazyVGrid(columns: cols, spacing: Theme.Space.attachGrid) {
                     ForEach(Array(items.enumerated()), id: \.offset) { _, it in
@@ -408,7 +407,7 @@ struct FontSheet: View {
 // MARK: - Chat
 
 enum ChatSheet: String, Identifiable {
-    case attach, smartCard, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera, poll, schedule, scheduled
+    case attach, export, stickers, doodle, quick, bank, card, reminder, font, info, docs, forward, camera, poll, schedule, scheduled
     var id: String { rawValue }
 }
 enum ImportKind { case document, gif }
@@ -535,7 +534,8 @@ struct ChatView: View {
                                    name: chat.isGroup && !r.m.out && r.first ? local.name(r.m.fromID, r.m.from) : nil,
                                    group: chat.isGroup, showAvatar: chat.isGroup && !r.m.out && r.tail,
                                    avatarName: r.m.from, avatarURL: avatars[r.m.fromID] ?? nil, actions: acts,
-                                   pull: r.m.out && r.id == ms.last?.id ? unsend : nil)
+                                   // The latest message still standing, so you can keep unsending upwards.
+                                   pull: r.m.out && r.id == ms.last(where: { !$0.recalled })?.id ? unsend : nil)
                             .equatable()
                             .padding(.top, r.first ? 8 : 2)
                             .id(r.id)
@@ -642,11 +642,11 @@ struct ChatView: View {
         .sheet(item: $sheet) { which in
             Group {
                 switch which {
-                case .attach: AttachGrid(items: attachItems()).presentationDetents([.medium, .large])
-                case .smartCard:
-                    SmartCardSheet(sendPhoto: { d in Task { await s.sendFile(chat.id, d, name: "card.png") } },
-                                   sendVideo: { url in Task { await s.sendVideo(chat.id, url, compress: false) } })
-                        .presentationDetents([.large])
+                case .attach:
+                    AttachMenu(items: attachItems(), extras: askExtras(),
+                               sendPhoto: { d in Task { await s.sendFile(chat.id, d, name: "card.png") } },
+                               sendVideo: { url in Task { await s.sendVideo(chat.id, url, compress: false) } })
+                case .export: ShareSheet(items: [exportText]).presentationDetents([.medium, .large])
                 case .stickers: Stickers(chatID: chat.id)
                 case .doodle: DoodleView { d in Task { await s.sendFile(chat.id, d, name: "doodle.png") } }
                     .presentationDetents([.large])
@@ -689,7 +689,6 @@ struct ChatView: View {
     func attachItems() -> [(symbol: String, title: String, action: () -> Void)] {
         var a: [(symbol: String, title: String, action: () -> Void)] = []
         func add(_ sym: String, _ title: String, _ f: @escaping () -> Void) { a.append((sym, title, { go(f) })) }
-        add("sparkles", "Smart card") { sheet = .smartCard }
         add("photo", "Photo or video") { photos = true }
         add("camera", "Camera") { sheet = .camera }
         add("doc", "Document") { importKind = .document; importing = true }
@@ -700,12 +699,37 @@ struct ChatView: View {
         add("mappin.and.ellipse", "Location") { shareLocation() }
         if chat.isGroup { add("chart.bar", "Poll") { sheet = .poll } }
         add("alarm", "Reminder") { sheet = .reminder }
-        add("bolt.bubble", "Quick messages") { sheet = .quick }
+        add("text.bubble", "Quick messages") { sheet = .quick }
         add("person.text.rectangle", "Name card") { sheet = .card }
         add("creditcard", "Bank account") { sheet = .bank }
         add("photo.on.rectangle", "GIF") { importKind = .gif; importing = true }
         add("scribble", "Doodle") { sheet = .doodle }
         add("textformat", "Font style") { sheet = .font }
+        return a
+    }
+
+    /// The composer and header-menu features, for the Ask page.
+    func askExtras() -> [AttachItem] {
+        var a: [AttachItem] = []
+        func add(_ sym: String, _ title: String, _ f: @escaping () -> Void) { a.append((sym, title, { go(f) })) }
+        add("mic", "Voice message") { composer.recordRequest += 1 }
+        add("calendar.badge.clock", "Send later") {
+            if composer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                s.error = "Type your message in the chat first, then choose Send later."
+            } else { sheet = .schedule }
+        }
+        add("clock", "Scheduled messages") { sheet = .scheduled }
+        add("info.circle", "Chat info") { sheet = .info }
+        add(live.pinned ? "pin.slash" : "pin", live.pinned ? "Unpin" : "Pin") { Task { await s.pin(live) } }
+        add(live.muted ? "bell" : "bell.slash", live.muted ? "Unmute" : "Mute") { Task { await s.mute(live) } }
+        add("circle.fill", "Mark as unread") { Task { await s.markUnread(live); dismiss() } }
+        add("square.and.arrow.up", "Export chat") { sheet = .export }
+        add("photo", "Chat background") { backgroundPicker = true }
+        add("rectangle", "Plain background") { local.setChatBackground(chat.id, image: nil) }
+        if local.chatBackgrounds[chat.id] != nil {
+            add("photo.on.rectangle", "General background") { local.clearChatBackground(chat.id) }
+        }
+        add("trash", "Delete conversation") { confirmDelete = true }   // still asks first
         return a
     }
 
@@ -764,6 +788,15 @@ struct ChatView: View {
             Button("Delete conversation", systemImage: "trash", role: .destructive) { confirmDelete = true }
         } label: { Image(systemName: "ellipsis") }
     }
+}
+
+/// The system share sheet.
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
 /// Pick something from My Documents (your chat with yourself) to send in this chat.

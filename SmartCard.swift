@@ -22,6 +22,7 @@ enum SmartContent: Equatable {
     case plot(String)
     case emoji(String)
     case color(UInt32)
+    case command(symbol: String, title: String)
 
     /// Square-card background.
     var background: Color {
@@ -33,6 +34,7 @@ enum SmartContent: Equatable {
         case .plot: return Color(hex: 0x0C0C0E)
         case .emoji: return .white
         case .color(let c): return Color(hex: c)
+        case .command: return Color(hex: 0xF4F4EF)
         }
     }
 
@@ -48,6 +50,7 @@ enum SmartContent: Equatable {
     var headline: (big: String, small: String) {
         switch self {
         case .orb, .plot, .emoji: return ("", "")
+        case .command(_, let title): return (title, "Press send")
         case .place(let p): return (p.name, p.country)
         case .distance(let a, let b):
             let km = CLLocation(latitude: a.lat, longitude: a.lon).distance(from: CLLocation(latitude: b.lat, longitude: b.lon)) / 1000
@@ -123,6 +126,7 @@ enum Card {
         case .plot(let f): return plot(f, t: t)
         case .emoji(let e): return emoji(e)
         case .color(let c): return sunset(c, t: t)
+        case .command(let symbol, _): return glyph(symbol)
         }
     }
 
@@ -268,7 +272,22 @@ enum Card {
 
     /// The emoji's own pixels, one dot each.
     static func emoji(_ e: String) -> [Dot] {
-        if let d = emojiCache[e] { return d }
+        sampled(e) { (e as NSString).draw(at: CGPoint(x: 3, y: 1), withAttributes: [.font: UIFont.systemFont(ofSize: 54)]) }
+    }
+
+    /// An SF Symbol in dots, for commands.
+    static func glyph(_ name: String) -> [Dot] {
+        sampled("symbol:" + name) {
+            let config = UIImage.SymbolConfiguration(pointSize: 44, weight: .medium)
+            guard let image = UIImage(systemName: name, withConfiguration: config)?.withTintColor(.black) else { return }
+            let k = min(1, 56 / max(image.size.width, image.size.height))
+            let w = image.size.width * k, h = image.size.height * k
+            image.draw(in: CGRect(x: (64 - w) / 2, y: (64 - h) / 2, width: w, height: h))
+        }
+    }
+
+    private static func sampled(_ key: String, _ draw: () -> Void) -> [Dot] {
+        if let d = emojiCache[key] { return d }
         let side = 64
         var px = [UInt8](repeating: 0, count: side * side * 4)
         px.withUnsafeMutableBytes { buf in
@@ -276,7 +295,7 @@ enum Card {
                                       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
             ctx.translateBy(x: 0, y: CGFloat(side)); ctx.scaleBy(x: 1, y: -1)
             UIGraphicsPushContext(ctx)
-            (e as NSString).draw(at: CGPoint(x: 3, y: 1), withAttributes: [.font: UIFont.systemFont(ofSize: 54)])
+            draw()
             UIGraphicsPopContext()
         }
         var out: [Dot] = []
@@ -286,7 +305,7 @@ enum Card {
             func c(_ k: Int) -> UInt32 { UInt32(min(255, Double(px[i + k]) / a)) }
             out.append(at(Double(x) / Double(side) * 2.2 - 1.1, Double(y) / Double(side) * 2.2 - 1.0, r: 0.0062, c(0) << 16 | c(1) << 8 | c(2)))
         } }
-        emojiCache[e] = out
+        emojiCache[key] = out
         return out
     }
 
@@ -335,7 +354,7 @@ struct CardFace: View {
                 let h = content.headline, s = geo.size.width / 360
                 VStack(alignment: .leading, spacing: 2 * s) {
                     Spacer()
-                    Text(h.big).font(.system(size: 40 * s, weight: .bold)).monospacedDigit()
+                    Text(h.big).font(.system(size: 40 * s, weight: .bold)).lineLimit(1).minimumScaleFactor(0.5).monospacedDigit()
                         .contentTransition(.numericText())
                     Text(h.small).font(.system(size: 14 * s)).opacity(0.6)
                 }
@@ -536,19 +555,9 @@ enum SmartParser {
 // MARK: - Video export
 
 enum CardVideo {
-    /// 2.6 s square H.264: the particles assemble, then the card stays alive.
+    /// 2.6 s square video: the particles assemble, then the card stays alive.
     @MainActor static func make(_ content: SmartContent) async -> URL? {
-        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
-        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
-        let side = 1080
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: side, AVVideoHeightKey: side])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
-            kCVPixelBufferWidthKey as String: side, kCVPixelBufferHeightKey as String: side])
-        writer.add(input)
-        guard writer.startWriting() else { return nil }
-        writer.startSession(atSourceTime: .zero)
+        guard let movie = MovieWriter(width: 1080, height: 1080) else { return nil }
         let start = Card.orb(0)
         for i in 0..<78 {
             let t = Double(i) / 30
@@ -556,26 +565,10 @@ enum CardVideo {
                 .frame(width: 360, height: 360))
             renderer.scale = 3
             renderer.isOpaque = true
-            guard let image = renderer.cgImage, let pool = adaptor.pixelBufferPool else { return nil }
-            var made: CVPixelBuffer?
-            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made)
-            guard let buffer = made else { return nil }
-            CVPixelBufferLockBaseAddress(buffer, [])
-            CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: side, height: side, bitsPerComponent: 8,
-                      bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpaceCreateDeviceRGB(),
-                      bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue)?
-                .draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            CVPixelBufferUnlockBaseAddress(buffer, [])
-            while !input.isReadyForMoreMediaData {
-                if writer.status != .writing { return nil }
-                try? await Task.sleep(for: .milliseconds(5))
-            }
-            guard adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: 30)) else { return nil }
+            guard let image = renderer.cgImage, await movie.add(image, at: t) else { return nil }
             await Task.yield()   // keep the spinner turning
         }
-        input.markAsFinished()
-        await writer.finishWriting()
-        return writer.status == .completed ? url : nil
+        return await movie.finish(at: 2.6)
     }
 }
 
@@ -588,7 +581,8 @@ private extension View {
     }
 }
 
-struct SmartCardSheet: View {
+struct SmartCardPage: View {
+    let commands: [AttachItem]
     let sendPhoto: (Data) -> Void
     let sendVideo: (URL) -> Void
     @Environment(\.dismiss) var dismiss
@@ -606,9 +600,24 @@ struct SmartCardSheet: View {
     private let suggestions = ["how far is tokyo from paris", "what time is it in tokyo", "$184 dinner, 4 people, 20% tip",
                                "plot sin(x) * cos(y)", "draw a fox", "sunset orange, but darker"]
 
+    /// Command messages first, then card examples.
+    private var offered: [String] {
+        // The most used commands, then the card examples, then everything else.
+        let messages = commands.map { AskCommand.message($0.title) }
+        let all = Array(messages.prefix(6)) + suggestions + messages.dropFirst(6)
+        let typed = text.lowercased()
+        let hits = all.filter { $0.lowercased().hasPrefix(typed) }
+        return typed.isEmpty || hits.isEmpty ? all : hits
+    }
+
+    private var isCard: Bool {
+        if case .command = content { return false }
+        return content != .orb
+    }
+
     private var completion: String {
         let typed = text.lowercased()
-        guard !typed.isEmpty, let s = suggestions.first(where: { $0.hasPrefix(typed) }) else { return "" }
+        guard !typed.isEmpty, let s = offered.first(where: { $0.lowercased().hasPrefix(typed) }) else { return "" }
         return String(s.dropFirst(typed.count))
     }
 
@@ -616,7 +625,6 @@ struct SmartCardSheet: View {
 
     var body: some View {
         VStack(spacing: Theme.Space.panelGap) {
-            Grabber()
             TimelineView(.animation(paused: working)) { time in
                 CardFace(content: content, from: from,
                          progress: still ? 1 : min(1, max(0, time.date.timeIntervalSince(changed) / 0.8)),
@@ -632,8 +640,11 @@ struct SmartCardSheet: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(suggestions, id: \.self) { s in
-                        Button { text = s } label: {
+                    ForEach(offered, id: \.self) { s in
+                        Button {
+                            // A command opens at once; a card example is typed in.
+                            if let c = commands.first(where: { AskCommand.message($0.title) == s }) { c.action() } else { text = s }
+                        } label: {
                             Text(s).font(.footnote).foregroundStyle(Theme.Palette.ink)
                                 .padding(.horizontal, 12).frame(height: 34).cardGlass(Capsule())
                         }
@@ -644,12 +655,14 @@ struct SmartCardSheet: View {
 
             Picker("Send as", selection: $video) { Text("Photo").tag(false); Text("Video").tag(true) }
                 .pickerStyle(.segmented)
+                .opacity(isCard ? 1 : 0)
+                .disabled(!isCard)
 
             HStack(spacing: 8) {
                 ZStack(alignment: .leading) {
                     (Text(text).foregroundColor(.clear) + Text(completion).foregroundColor(Theme.Palette.ink3)).lineLimit(1)
                         .accessibilityHidden(true)
-                    TextField("Ask for a card", text: $text)
+                    TextField("Send a photo, a sticker, a card…", text: $text)
                         .focused($focused)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
@@ -664,7 +677,7 @@ struct SmartCardSheet: View {
                     .frame(width: 32, height: 32).background(ready || working ? tint : Theme.Palette.ink3, in: Circle())
                 }
                 .disabled(!ready)
-                .accessibilityLabel("Send card")
+                .accessibilityLabel(isCard ? "Send card" : "Run command")
             }
             .padding(.leading, 16).padding(.trailing, 6).frame(height: 44)
             .cardGlass(Capsule())
@@ -675,7 +688,9 @@ struct SmartCardSheet: View {
         .task(id: text) {
             try? await Task.sleep(for: .milliseconds(250))
             if Task.isCancelled { return }
-            let next = await SmartParser.parse(text)
+            let next: SmartContent
+            if let c = AskCommand.match(text, in: commands) { next = .command(symbol: c.symbol, title: c.title) }
+            else { next = await SmartParser.parse(text) }
             if !Task.isCancelled, next != content { show(next) }
         }
     }
@@ -691,7 +706,9 @@ struct SmartCardSheet: View {
     }
 
     private func send() {
-        guard ready else { return }
+        // Read the text itself, so Return works before the preview has caught up.
+        if let c = AskCommand.match(text, in: commands) { c.action(); return }
+        guard ready, isCard else { return }
         let card = content
         if video {
             working = true

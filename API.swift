@@ -99,6 +99,7 @@ struct Session: Equatable {
 @MainActor final class Store: ObservableObject {
     @Published var chats: [Chat] = []
     @Published var msgs: [Msg] = []
+    private var recalling: Set<String> = []   // recalls still in flight
     @Published var friends: [Person] = []
     @Published var requests: [FriendRequest] = []
     @Published var sentRequests: [FriendRequest] = []
@@ -355,7 +356,9 @@ struct Session: Equatable {
             let fresh = (j?["messages"] as? [[String: Any]] ?? []).map(Self.message).sorted { $0.t < $1.t }
             // keep not-yet-confirmed messages visible until Zalo returns them
             let waiting = msgs.filter { m in m.pending && !fresh.contains { f in f.out && f.text == m.text && abs(f.t.timeIntervalSince(m.t)) < 120 } }
-            let merged = fresh + waiting
+            var merged = fresh + waiting
+            // A refresh that started before the recall finished must not bring the message back.
+            for i in merged.indices where recalling.contains(merged[i].id) { merged[i].recalled = true }
             if merged != msgs { msgs = merged }   // don't re-render anything when nothing changed
             if markRead, c.id != session.ownID { try await call(thread(c.id) + "/read", method: "POST") }
         } catch { fail(error) }
@@ -412,6 +415,17 @@ struct Session: Equatable {
     func sendFile(_ id: String, _ input: Data, name inName: String, compress: Bool = false) async {
         var data = input, name = inName
         var ext = (name as NSString).pathExtension.lowercased()
+        // The core can't send GIFs: animated ones go as video, still ones as PNG.
+        if ext == "gif" {
+            if GIF.isAnimated(data) {
+                sending += 1; defer { sending -= 1 }
+                guard let url = await GIF.video(data) else { error = "Couldn't convert this GIF."; return }
+                await sendVideo(id, url, compress: false)
+                return
+            }
+            guard let png = UIImage(data: data)?.pngData() else { error = "Couldn't read this GIF."; return }
+            data = png; name = (name as NSString).deletingPathExtension + ".png"; ext = "png"
+        }
         let images = ["jpg", "jpeg", "png", "gif", "heic", "heif", "tiff", "bmp", "webp"]
         if compress, images.contains(ext) {
             let plain = ["jpg", "jpeg", "png", "gif"].contains(ext)
@@ -516,9 +530,12 @@ struct Session: Equatable {
     @discardableResult
     func recall(_ m: Msg) async -> Bool {
         guard let c = current else { return false }
+        guard !recalling.contains(m.id) else { return true }
+        recalling.insert(m.id)
+        defer { recalling.remove(m.id) }
         setRecalled(m.id, true)   // show it at once
         do { try await call(thread(c.id) + "/messages/\(enc(m.id))/recall", method: "POST") }
-        catch { setRecalled(m.id, false); fail(error); return false }
+        catch { recalling.remove(m.id); setRecalled(m.id, false); fail(error); return false }
         await open(c, markRead: false)
         return true
     }

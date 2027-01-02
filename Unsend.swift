@@ -36,6 +36,8 @@ final class UnsendModel: ObservableObject {
     // MARK: Unsend
 
     func drag(_ m: Msg, from frame: CGRect, by t: CGSize) {
+        // A pull whose row vanished never ended; don't let it block this one.
+        if phase == .pulling, messageID != m.id { reset() }
         if phase == .idle {
             guard t.height > 0, t.height > abs(t.width) else { return }
             generation += 1
@@ -75,7 +77,8 @@ final class UnsendModel: ObservableObject {
         phase = .dropping
         let target = CGRect(x: field.minX + 6, y: field.midY - 15, width: origin.width, height: 30)
         withAnimation(Pull.drop) { rect = target; stretch = 1; armed = false }
-        after(0.3, run) { _ in unsend() }
+        // Not tied to this animation: sending something else must not drop the recall.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: unsend)
         after(0.5, run) { model in
             model.reset()
             model.selectRequest += 1
@@ -84,6 +87,11 @@ final class UnsendModel: ObservableObject {
 
     func cancel() {
         if phase == .pulling { armed = false; release {} }
+    }
+
+    /// The row being pulled left the screen or was replaced.
+    func abandon(_ id: String) {
+        if phase == .pulling, messageID == id { reset() }
     }
 
     // MARK: Send
@@ -182,6 +190,7 @@ struct Pullable: ViewModifier {
                     .onEnded { _ in model.release(unsend) },
                 including: enabled ? .all : .subviews
             )
+            .onDisappear { model.abandon(m.id) }
             // A gesture the system cancels never calls onEnded.
             .onChange(of: touching) { _, down in
                 if !down { DispatchQueue.main.async { model.cancel() } }

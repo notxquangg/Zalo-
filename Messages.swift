@@ -360,6 +360,7 @@ final class ComposerModel: ObservableObject {
     @Published var text = ""
     @Published var replyTo: Msg?
     @Published var mentioned: [Person] = []
+    @Published var recordRequest = 0   // the + menu asks the composer to record
 }
 
 struct ComposerBar: View {
@@ -483,6 +484,7 @@ struct ComposerBar: View {
             .glassSurface(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .onGlobalFrame { pull.field = $0 }
         }
+        .onChange(of: model.recordRequest) { _, _ in rec.start { ok in if !ok { micDenied() } } }
         // After an unsend, the returned text comes back selected.
         .onChange(of: pull.selectRequest) { _, _ in
             focused = true
